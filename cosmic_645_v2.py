@@ -236,14 +236,16 @@ def planet_transition_predictor(history, half_life=80, lookback=30):
     current["formation_score"] = current["ptp_score"]
     current["distance_to_planet"] = np.maximum(current["rank"] - 6, 0)
     current["status"] = np.where(current["rank"] <= 6, "PLANET", "SATELLITE")
+    # Variable-size research tiers: never force the candidate pool to six.
     current["candidate_status"] = np.select(
         [
-            (current["rank"] > 6) & (current["ptp_score"] >= 0.75),
-            (current["rank"] > 6) & (current["ptp_score"] >= 0.0),
+            (current["rank"] > 6) & (current["ptp_score"] >= 0.50),
+            (current["rank"] > 6) & (current["ptp_score"] >= 0.00),
         ],
-        ["FORMING_CANDIDATE", "WATCH"],
-        default="DORMANT"
+        ["HIGH_POTENTIAL", "WATCHLIST"],
+        default="LOW_SIGNAL"
     )
+    current["formation_stage"] = current["candidate_status"]
     satellites = current[current["rank"] > 6].sort_values(
         ["ptp_score", "mass_score", "number"], ascending=[False, False, True]
     ).copy().reset_index(drop=True)
