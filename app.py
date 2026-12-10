@@ -10,7 +10,7 @@ import streamlit as st
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
 from cosmic_645_v2 import (
-    URL, load_draws, formation_forecast, evaluate, formation_backtest
+    URL, load_draws, planetary_universe, evaluate, formation_backtest, planet_transition_backtest
 )
 
 st.set_page_config(
@@ -108,7 +108,7 @@ try:
     with st.spinner("Đang tải và phân tích dữ liệu Vietlott..."):
         draws = get_data(source_url)
         history = draws["numbers"].tolist()
-        universe = formation_forecast(history, half_life)
+        universe = planetary_universe(history, half_life)
 except Exception as exc:
     st.error("Không tải được dữ liệu. Hãy kiểm tra kết nối Internet hoặc đường dẫn nguồn.")
     st.code(str(exc))
@@ -118,7 +118,7 @@ latest_date = str(draws.iloc[-1]["date"])
 latest_id = str(draws.iloc[-1]["id"])
 planets = universe[universe["rank"] <= 6].copy()
 satellites = universe[universe["rank"] > 6].copy()
-candidates = satellites.sort_values("formation_score", ascending=False).head(10)
+candidates = satellites.sort_values("ptp_score", ascending=False).head(10)
 
 m1, m2, m3, m4 = st.columns(4)
 m1.metric("Số kỳ dữ liệu", f"{len(draws):,}")
@@ -134,42 +134,45 @@ with tab1:
     st.subheader("Bản đồ 45 thiên thể")
     st.caption(f"Kỳ dữ liệu mới nhất: {latest_date} · Mã kỳ: {latest_id}")
     st.plotly_chart(orbit_figure(universe), use_container_width=True)
-    st.subheader("Sáu hành tinh hiện tại")
+    st.subheader("Sáu hành tinh — kết quả kỳ quay gần nhất")
     pcols = st.columns(6)
     for i, (_, row) in enumerate(planets.iterrows()):
-        pcols[i].metric(f"Hạng {int(row['rank'])}", f"{int(row['number']):02d}",
-                        f"Khối lượng {row['mass_score']:.2f}")
+        pcols[i].metric(f"Hành tinh {int(row['rank'])}", f"{int(row['number']):02d}",
+                        f"Tồn tại {int(row['planet_age'])} kỳ")
     with st.expander("Xem bảng đầy đủ 45 thiên thể"):
         st.dataframe(universe[[
-            "rank", "number", "status", "mass_score", "frequency",
-            "momentum", "momentum_acceleration", "gravity_centrality",
-            "formation_score", "candidate_status"
+            "rank", "number", "status", "planetary_status", "planet_age",
+            "mass_score", "frequency", "momentum", "momentum_acceleration",
+            "gravity_centrality", "formation_score", "formation_rank", "candidate_status"
         ]], use_container_width=True, hide_index=True)
     st.download_button("Tải bảng 45 thiên thể (CSV)",
                        universe.to_csv(index=False).encode("utf-8-sig"),
                        "cosmic_current_universe.csv", "text/csv")
 
 with tab2:
-    st.subheader("Các vệ tinh có điểm hình thành hành tinh cao")
-    st.caption("Formation Score là điểm xếp hạng nghiên cứu, không phải xác suất trúng.")
+    st.subheader("Planet Transition Predictor — Radar vệ tinh")
+    st.caption("6 hành tinh là kết quả kỳ gần nhất. 39 vệ tinh được xếp theo PTP Score gồm 5 tín hiệu: động lượng 25%, tần suất dài hạn 20%, chu kỳ vắng mặt 15%, liên kết đồng xuất hiện 20%, gia tốc động lượng 20%. Đây là điểm xếp hạng nghiên cứu, không phải xác suất trúng.")
     display = candidates[[
-        "number", "rank", "formation_score", "momentum_acceleration",
-        "gravity_centrality", "rank_gain", "candidate_status"
+        "number", "rank", "ptp_rank", "planetary_status", "ptp_score",
+        "ptp_momentum_component", "ptp_frequency_component", "ptp_cycle_component",
+        "ptp_gravity_component", "ptp_acceleration_component", "draws_since_seen", "candidate_status"
     ]].rename(columns={
-        "number": "Số", "rank": "Hạng hiện tại",
-        "formation_score": "Formation Score",
-        "momentum_acceleration": "Gia tốc động lượng",
-        "gravity_centrality": "Liên kết hấp dẫn",
-        "rank_gain": "Tăng hạng", "candidate_status": "Trạng thái"
+        "number": "Số", "rank": "Vị trí quỹ đạo", "ptp_rank": "Hạng PTP",
+        "planetary_status": "Trạng thái hành tinh", "ptp_score": "Điểm PTP",
+        "ptp_momentum_component": "Động lượng", "ptp_frequency_component": "Tần suất dài hạn",
+        "ptp_cycle_component": "Chu kỳ vắng mặt", "ptp_gravity_component": "Liên kết đồng xuất hiện",
+        "ptp_acceleration_component": "Gia tốc động lượng", "draws_since_seen": "Số kỳ vắng mặt",
+        "candidate_status": "Trạng thái"
     })
     st.dataframe(display.style.format({
-        "Formation Score": "{:.3f}", "Gia tốc động lượng": "{:.3f}",
-        "Liên kết hấp dẫn": "{:.3f}"
+        "Điểm PTP": "{:.3f}", "Động lượng": "{:.3f}", "Tần suất dài hạn": "{:.3f}",
+        "Chu kỳ vắng mặt": "{:.3f}", "Liên kết đồng xuất hiện": "{:.3f}",
+        "Gia tốc động lượng": "{:.3f}"
     }), use_container_width=True, hide_index=True)
-    st.info("Ứng viên được xếp hạng theo khoảng cách tới top 6, gia tốc động lượng, liên kết đồng xuất hiện và cải thiện thứ hạng.")
+    st.info("Khi kỳ quay mới xuất hiện, 6 số thực tế trở thành hành tinh. PTP chỉ xếp hạng 39 vệ tinh để theo dõi ứng viên; chu kỳ vắng mặt không có nghĩa một số đã đến lượt xuất hiện.")
     st.download_button("Tải danh sách ứng viên (CSV)",
                        display.to_csv(index=False).encode("utf-8-sig"),
-                       "cosmic_planet_candidates.csv", "text/csv")
+                       "cosmic_ptp_candidates.csv", "text/csv")
 
 with tab3:
     st.subheader("Lịch sử kết quả Power 6/45")
@@ -182,8 +185,8 @@ with tab3:
                        "cosmic_draw_history.csv", "text/csv")
 
 with tab4:
-    st.subheader("Kiểm định walk-forward")
-    st.warning("Kiểm định dùng dữ liệu quá khứ theo thứ tự thời gian. Kết quả lịch sử không bảo đảm dự báo kỳ sau.")
+    st.subheader("Kiểm định thống kê walk-forward")
+    st.warning("Phần kiểm định này đánh giá bộ xếp hạng điểm COSMIC trên dữ liệu quá khứ; nó không thay đổi quy tắc 6 hành tinh thực tế là kết quả kỳ gần nhất. Kết quả lịch sử không bảo đảm dự báo kỳ sau.")
     test_draws = st.number_input("Số kỳ dùng để kiểm định", min_value=50,
                                  max_value=min(500, max(50, len(draws)-101)),
                                  value=min(100, max(50, len(draws)-101)), step=25)
@@ -194,16 +197,29 @@ with tab4:
                 formation_test, formation_summary = formation_backtest(
                     draws, int(test_draws), half_life
                 )
-            st.session_state["backtest_result"] = (backtest, summary, formation_test, formation_summary)
+                ptp_test, ptp_summary = planet_transition_backtest(
+                    draws, int(test_draws), half_life
+                )
+            st.session_state["backtest_result"] = (backtest, summary, formation_test, formation_summary, ptp_test, ptp_summary)
         except Exception as exc:
             st.error(f"Không thể chạy kiểm định: {exc}")
     if "backtest_result" in st.session_state:
-        backtest, summary, formation_test, formation_summary = st.session_state["backtest_result"]
+        backtest, summary, formation_test, formation_summary, ptp_test, ptp_summary = st.session_state["backtest_result"]
         a, b, c = st.columns(3)
         a.metric("COSMIC: số trúng trung bình", f"{summary['cosmic_mean_hits']:.3f}")
         b.metric("Tần suất: số trúng trung bình", f"{summary['frequency_mean_hits']:.3f}")
         c.metric("Ngẫu nhiên kỳ vọng", f"{summary['random_expected_hits']:.3f}")
-        st.json({**summary, **formation_summary})
+        st.subheader("Kiểm định riêng cho PTP — dự báo kỳ kế tiếp")
+        p1, p2, p3 = st.columns(3)
+        p1.metric("PTP: số trùng trung bình", f"{ptp_summary.get('ptp_mean_hits', 0):.3f}")
+        p2.metric("Chọn ngẫu nhiên: số trùng", f"{ptp_summary.get('random_mean_hits', 0):.3f}")
+        p3.metric("Mốc ngẫu nhiên lý thuyết", f"{ptp_summary.get('random_expected_hits', 0.8):.3f}")
+        st.caption("Kiểm định cuốn chiếu: ở mỗi kỳ quá khứ, PTP chỉ dùng dữ liệu trước kỳ đó để chọn 6 vệ tinh; sau đó so với kết quả thật của kỳ kế tiếp.")
+        st.json({**summary, **formation_summary, **ptp_summary})
+        if not ptp_test.empty:
+            st.download_button("Tải kết quả kiểm định PTP (CSV)",
+                               ptp_test.to_csv(index=False).encode("utf-8-sig"),
+                               "cosmic_ptp_backtest.csv", "text/csv")
         st.download_button("Tải kết quả kiểm định (CSV)",
                            backtest.to_csv(index=False).encode("utf-8-sig"),
                            "cosmic_walk_forward_backtest.csv", "text/csv")
@@ -211,4 +227,4 @@ with tab4:
         st.caption("Chưa chạy kiểm định trong phiên này.")
 
 st.divider()
-st.caption("COSMIC 6/45 là mô hình phân tích thống kê thử nghiệm. Nếu kỳ quay công bằng và độc lập, lịch sử không làm thay đổi xác suất toán học của mỗi bộ số.")
+st.caption("COSMIC 6/45: 6 hành tinh là kết quả kỳ gần nhất; 39 vệ tinh được xếp hạng nghiên cứu bằng thống kê. Nếu kỳ quay công bằng và độc lập, lịch sử không làm thay đổi xác suất toán học của mỗi bộ số.")

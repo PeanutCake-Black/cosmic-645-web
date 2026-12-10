@@ -191,13 +191,15 @@ def universe_snapshot(history, half_life=80):
         "gravity_centrality": centrality,
     })
 
-def formation_forecast(history, half_life=80, lookback=30):
+def planet_transition_predictor(history, half_life=80, lookback=30):
     """
-    Candidate planet formation score.
-    It is a research ranking, NOT a calibrated probability.
-    A satellite is promising when it is near top 6, gaining momentum,
-    has positive gravitational centrality, and has improved rank recently.
+    Planet Transition Predictor (PTP).
+    Rank the 39 satellites using five descriptive signals.
+    Scores are research rankings, not calibrated draw probabilities.
     """
+    if len(history) < 2:
+        raise ValueError("Cần ít nhất hai kỳ quay để tính dự báo chuyển hành tinh.")
+
     current = universe_snapshot(history, half_life)
     old_history = history[:-min(lookback, max(1, len(history)//3))]
     if len(old_history) < 40:
@@ -205,25 +207,95 @@ def formation_forecast(history, half_life=80, lookback=30):
     previous = universe_snapshot(old_history, half_life)
     prev_rank = previous.set_index("number")["rank"]
     current["rank_gain"] = current["number"].map(prev_rank) - current["rank"]
-    # Lower rank is better. A positive gain means movement toward the six planets.
-    current["distance_to_planet"] = np.maximum(current["rank"] - 6, 0)
-    # Normalize interpretable ingredients to comparable scales.
-    current["formation_score"] = (
-        0.40 * zscore(-current["distance_to_planet"]) +
-        0.25 * zscore(current["momentum_acceleration"]) +
-        0.20 * zscore(current["gravity_centrality"]) +
-        0.15 * zscore(current["rank_gain"])
+
+    # Number of draws since each number last appeared. This is a descriptive
+    # cycle feature only; it does not mean a number is "due".
+    last_seen = {n: None for n in range(1, N_NUMBERS + 1)}
+    for age, draw in enumerate(reversed(history)):
+        for n in draw:
+            if last_seen[int(n)] is None:
+                last_seen[int(n)] = age
+    current["draws_since_seen"] = current["number"].map(
+        lambda n: last_seen[int(n)] if last_seen[int(n)] is not None else len(history)
+    ).astype(int)
+
+    # Five transparent components, standardized across all 45 numbers.
+    current["ptp_momentum_component"] = zscore(current["momentum"])
+    current["ptp_frequency_component"] = zscore(current["frequency"])
+    current["ptp_cycle_component"] = zscore(np.log1p(current["draws_since_seen"]))
+    current["ptp_gravity_component"] = zscore(current["gravity_centrality"])
+    current["ptp_acceleration_component"] = zscore(current["momentum_acceleration"])
+
+    current["ptp_score"] = (
+        0.25 * current["ptp_momentum_component"] +
+        0.20 * current["ptp_frequency_component"] +
+        0.15 * current["ptp_cycle_component"] +
+        0.20 * current["ptp_gravity_component"] +
+        0.20 * current["ptp_acceleration_component"]
     )
+    current["formation_score"] = current["ptp_score"]
+    current["distance_to_planet"] = np.maximum(current["rank"] - 6, 0)
     current["status"] = np.where(current["rank"] <= 6, "PLANET", "SATELLITE")
     current["candidate_status"] = np.select(
         [
-            (current["rank"] > 6) & (current["formation_score"] >= 0.75),
-            (current["rank"] > 6) & (current["formation_score"] >= 0.0),
+            (current["rank"] > 6) & (current["ptp_score"] >= 0.75),
+            (current["rank"] > 6) & (current["ptp_score"] >= 0.0),
         ],
         ["FORMING_CANDIDATE", "WATCH"],
         default="DORMANT"
     )
+    satellites = current[current["rank"] > 6].sort_values(
+        ["ptp_score", "mass_score", "number"], ascending=[False, False, True]
+    ).copy().reset_index(drop=True)
+    satellites["ptp_rank"] = np.arange(1, len(satellites) + 1)
+    current = current.merge(satellites[["number", "ptp_rank"]], on="number", how="left")
+    current["ptp_rank"] = current["ptp_rank"].fillna(0).astype(int)
     return current.sort_values(["rank"]).reset_index(drop=True)
+
+
+def formation_forecast(history, half_life=80, lookback=30):
+    """Backward-compatible name for the five-factor PTP ranking."""
+    return planet_transition_predictor(history, half_life, lookback)
+
+
+def planet_transition_backtest(df, test_draws=300, half_life=80):
+    """
+    Walk-forward one-draw-ahead test: at each origin, rank the 39 satellites,
+    select the top six PTP candidates, then compare with the actual next draw.
+    Random six-number baseline expectation is 0.8 matches per draw.
+    """
+    total = len(df)
+    start = max(100, total - test_draws)
+    if start >= total:
+        return pd.DataFrame(), {}
+    rows = []
+    rng = np.random.default_rng(645)
+    for t in range(start, total):
+        history = df.loc[:t-1, "numbers"].tolist()
+        actual = set(int(n) for n in df.iloc[t]["numbers"])
+        snap = planet_transition_predictor(history, half_life)
+        satellites = snap[snap["rank"] > 6].sort_values("ptp_score", ascending=False)
+        selected = set(satellites.head(6)["number"].astype(int))
+        random_pick = set(rng.choice(satellites["number"].to_numpy(), size=6, replace=False).astype(int))
+        rows.append({
+            "date": df.iloc[t]["date"],
+            "draw_id": df.iloc[t]["id"],
+            "ptp_pick": " ".join(f"{n:02d}" for n in sorted(selected)),
+            "actual": " ".join(f"{n:02d}" for n in sorted(actual)),
+            "ptp_hits": len(selected & actual),
+            "random_pick": " ".join(f"{n:02d}" for n in sorted(random_pick)),
+            "random_hits": len(random_pick & actual),
+        })
+    result = pd.DataFrame(rows)
+    summary = {
+        "ptp_test_draws": int(len(result)),
+        "ptp_mean_hits": float(result["ptp_hits"].mean()),
+        "random_mean_hits": float(result["random_hits"].mean()),
+        "random_expected_hits": 6 * 6 / 45,
+        "ptp_3plus_rate": float((result["ptp_hits"] >= 3).mean()),
+        "ptp_exact_6_rate": float((result["ptp_hits"] == 6).mean()),
+    }
+    return result, summary
 
 def formation_backtest(df, test_draws=300, half_life=80, horizons=(5, 10, 20)):
     """
@@ -312,3 +384,63 @@ def main():
 
 if __name__ == "__main__":
     main()
+
+
+def planetary_universe(history, half_life=80):
+    """
+    Build the live 6-planet / 39-satellite system from the latest draw.
+    The six numbers in the most recent draw are always the active planets.
+    All other numbers are satellites, ordered by the formation research score.
+    Previous-draw planets that are no longer active are marked FORMER_PLANET.
+    """
+    if not history:
+        raise ValueError("Cần ít nhất một kỳ quay để dựng hệ hành tinh.")
+
+    # Keep the existing statistical engine for satellite mass and formation scores.
+    scored = formation_forecast(history, half_life).copy()
+    latest_planets = [int(n) for n in history[-1]]
+    if len(set(latest_planets)) != PICK or any(n < 1 or n > N_NUMBERS for n in latest_planets):
+        raise ValueError("Kỳ quay gần nhất phải có đúng 6 số khác nhau trong khoảng 1-45.")
+    previous_planets = set(int(n) for n in history[-2]) if len(history) >= 2 else set()
+    active = set(latest_planets)
+
+    # Count consecutive draws in which each current planet has appeared.
+    streaks = {}
+    for n in latest_planets:
+        streak = 0
+        for draw in reversed(history):
+            if n in set(int(x) for x in draw):
+                streak += 1
+            else:
+                break
+        streaks[n] = streak
+
+    scored["previous_planet"] = scored["number"].isin(previous_planets)
+    scored["planet_age"] = scored["number"].map(streaks).fillna(0).astype(int)
+    scored["planetary_status"] = np.where(
+        scored["number"].isin(active), "PLANET",
+        np.where(scored["number"].isin(previous_planets), "FORMER_PLANET", "SATELLITE")
+    )
+
+    # The actual latest draw defines the planets. Their display order follows the
+    # sorted draw data; satellites are ordered by formation score, not called predictions.
+    planet_rows = scored[scored["number"].isin(active)].copy()
+    planet_order = {n: i + 1 for i, n in enumerate(latest_planets)}
+    planet_rows["rank"] = planet_rows["number"].map(planet_order).astype(int)
+    planet_rows["status"] = "PLANET"
+    planet_rows["candidate_status"] = "ACTIVE_PLANET"
+
+    satellite_rows = scored[~scored["number"].isin(active)].copy()
+    satellite_rows = satellite_rows.sort_values(
+        ["ptp_score", "mass_score", "number"], ascending=[False, False, True]
+    ).reset_index(drop=True)
+    satellite_rows["ptp_rank"] = np.arange(1, len(satellite_rows) + 1)
+    satellite_rows["formation_rank"] = satellite_rows["ptp_rank"]
+    satellite_rows["rank"] = np.arange(7, N_NUMBERS + 1)
+    planet_rows["ptp_rank"] = 0
+    satellite_rows["status"] = "SATELLITE"
+    satellite_rows.loc[satellite_rows["planetary_status"] == "FORMER_PLANET", "status"] = "FORMER_PLANET"
+
+    result = pd.concat([planet_rows, satellite_rows], ignore_index=True)
+    result["rank"] = result["rank"].astype(int)
+    return result.sort_values("rank").reset_index(drop=True)
