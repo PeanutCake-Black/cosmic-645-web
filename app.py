@@ -164,7 +164,7 @@ with tab2:
             "number", "ptp_rank", "ptp_score", "rebirth_score",
             "ptp_momentum_component", "ptp_frequency_component",
             "ptp_cycle_component", "ptp_gravity_component",
-            "ptp_acceleration_component", "planetary_status",
+            "ptp_acceleration_component", "ptp_black_hole_component", "planetary_status",
             "rebirth_status", "candidate_status"
         ]].rename(columns={
             "number": "Số ứng viên", "ptp_rank": "Hạng PTP",
@@ -173,7 +173,7 @@ with tab2:
             "ptp_frequency_component": "Tần suất dài hạn",
             "ptp_cycle_component": "Chu kỳ vắng mặt",
             "ptp_gravity_component": "Lực hút liên kết",
-            "ptp_acceleration_component": "Gia tốc",
+            "ptp_acceleration_component": "Gia tốc", "ptp_black_hole_component": "Ảnh hưởng hố đen",
             "planetary_status": "Trạng thái hiện tại",
             "rebirth_status": "Trạng thái tái sinh",
             "candidate_status": "Cấp tín hiệu"
@@ -182,7 +182,7 @@ with tab2:
             "Điểm hình thành": "{:.3f}", "Điểm tái sinh": "{:.3f}",
             "Động lượng": "{:.3f}", "Tần suất dài hạn": "{:.3f}",
             "Chu kỳ vắng mặt": "{:.3f}", "Lực hút liên kết": "{:.3f}",
-            "Gia tốc": "{:.3f}"
+            "Gia tốc": "{:.3f}", "Ảnh hưởng hố đen": "{:.3f}"
         }), use_container_width=True, hide_index=True)
         st.download_button("Tải danh sách ứng viên hình thành (CSV)",
             strong.to_csv(index=False).encode("utf-8-sig"),
@@ -204,24 +204,24 @@ with tab2:
                 use_container_width=True, hide_index=True)
     st.divider()
     st.subheader("Planet Transition Predictor — toàn bộ 39 vệ tinh")
-    st.caption("PTP xếp hạng toàn bộ vệ tinh theo năm tín hiệu: động lượng 25%, tần suất dài hạn 20%, chu kỳ vắng mặt 15%, lực hút đồng xuất hiện 20%, gia tốc 20%. Đây là điểm nghiên cứu, không phải xác suất.")
+    st.caption("PTP tích hợp sáu yếu tố: động lượng 22%, tần suất dài hạn 17%, chu kỳ vắng mặt 13%, lực hút đồng xuất hiện 18%, gia tốc 15%, ảnh hưởng hố đen 15%. Đây là điểm nghiên cứu, không phải xác suất.")
     display = satellites[[
         "number", "ptp_rank", "planetary_status", "ptp_score",
         "ptp_momentum_component", "ptp_frequency_component", "ptp_cycle_component",
-        "ptp_gravity_component", "ptp_acceleration_component", "draws_since_seen",
+        "ptp_gravity_component", "ptp_acceleration_component", "ptp_black_hole_component", "draws_since_seen",
         "candidate_status"
     ]].rename(columns={
         "number": "Số", "ptp_rank": "Hạng PTP",
         "planetary_status": "Trạng thái hành tinh", "ptp_score": "Điểm PTP",
         "ptp_momentum_component": "Động lượng", "ptp_frequency_component": "Tần suất dài hạn",
         "ptp_cycle_component": "Chu kỳ vắng mặt", "ptp_gravity_component": "Liên kết đồng xuất hiện",
-        "ptp_acceleration_component": "Gia tốc động lượng", "draws_since_seen": "Số kỳ vắng mặt",
+        "ptp_acceleration_component": "Gia tốc động lượng", "ptp_black_hole_component": "Ảnh hưởng hố đen", "draws_since_seen": "Số kỳ vắng mặt",
         "candidate_status": "Cấp tín hiệu"
     })
     st.dataframe(display.style.format({
         "Điểm PTP": "{:.3f}", "Động lượng": "{:.3f}", "Tần suất dài hạn": "{:.3f}",
         "Chu kỳ vắng mặt": "{:.3f}", "Liên kết đồng xuất hiện": "{:.3f}",
-        "Gia tốc động lượng": "{:.3f}"
+        "Gia tốc động lượng": "{:.3f}", "Ảnh hưởng hố đen": "{:.3f}"
     }), use_container_width=True, hide_index=True)
     st.info("Khi có kết quả mới, đúng 6 số thực tế chuyển thành hành tinh. Danh sách ứng viên được tính lại; không có giới hạn cứng 6 ứng viên.")
     st.divider()
