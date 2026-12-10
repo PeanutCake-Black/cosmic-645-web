@@ -58,23 +58,26 @@ def write_learning_log(rows):
     tmp.replace(LEARNING_LOG)
 
 def update_learning_log(draws, universe, half_life):
+    # Event-sourced ledger: forecast events are immutable; outcomes are new events.
     rows = read_learning_log()
-    by_id = {str(x.get("source_draw_id")): x for x in rows}
+    forecast_events = [r for r in rows if r.get("record_type", "forecast") == "forecast"]
+    evaluated = {r.get("forecast_record_id") for r in rows if r.get("record_type") == "evaluation"}
     ids = draws["id"].astype(str).tolist()
     for i in range(len(ids) - 1):
-        old = by_id.get(ids[i])
-        if old and old.get("hits_top6") is None:
+        source_id = ids[i]
+        for forecast in forecast_events:
+            if str(forecast.get("source_draw_id")) != source_id: continue
+            if forecast.get("forecast_record_id", forecast.get("record_id")) in evaluated: continue
             actual = [int(n) for n in draws.iloc[i + 1]["numbers"]]
-            old["actual_draw_id"] = ids[i + 1]
-            old["actual_date"] = str(draws.iloc[i + 1]["date"])
-            old["actual_numbers"] = actual
-            old["hits_top6"] = len(set(old.get("predicted_top6", [])).intersection(actual))
+            rows.append({"record_type":"evaluation", "forecast_record_id":forecast.get("forecast_record_id", forecast.get("record_id")), "source_draw_id":source_id, "actual_draw_id":ids[i+1], "actual_date":str(draws.iloc[i+1]["date"]), "actual_numbers":actual, "hits_top6":len(set(forecast.get("predicted_top6", [])).intersection(actual)), "evaluated_at_utc":datetime.now(timezone.utc).isoformat()})
+            evaluated.add(forecast.get("forecast_record_id", forecast.get("record_id")))
     source_id = str(draws.iloc[-1]["id"])
-    rid = f"{source_id}|half-life={int(half_life)}"
-    if not any(x.get("record_id") == rid for x in rows):
-        sat = universe[universe["rank"] > 6].sort_values(["ptp_score", "rebirth_score", "mass_score", "number"], ascending=[False, False, False, True])
-        cols = ["number", "ptp_rank", "ptp_score", "rebirth_score", "ptp_momentum_component", "ptp_frequency_component", "ptp_cycle_component", "ptp_gravity_component", "ptp_acceleration_component", "ptp_black_hole_component", "draws_since_seen", "mass_score", "gravity_centrality"]
-        rows.append({"record_id": rid, "created_at_utc": datetime.now(timezone.utc).isoformat(), "source_draw_id": source_id, "source_date": str(draws.iloc[-1]["date"]), "half_life": int(half_life), "predicted_top6": [int(n) for n in sat.head(6)["number"]], "ranked_satellites": sat[cols].replace({np.nan: None}).to_dict("records"), "actual_draw_id": None, "actual_numbers": None, "hits_top6": None})
+    rid = f"{source_id}|half-life={int(half_life)}|model=cosmic-ptp-2"
+    if not any(r.get("record_id") == rid for r in forecast_events):
+        ordered = universe.sort_values(["ptp_score", "rebirth_score", "mass_score", "number"], ascending=[False, False, False, True])
+        cols = [c for c in ["number", "rank", "status", "planetary_status", "ptp_rank", "ptp_score", "rebirth_score", "ptp_momentum_component", "ptp_frequency_component", "ptp_cycle_component", "ptp_gravity_component", "ptp_acceleration_component", "ptp_black_hole_component", "draws_since_seen", "mass_score", "gravity_centrality", "momentum", "momentum_acceleration", "frequency"] if c in ordered.columns]
+        snapshot = ordered[cols].replace({np.nan: None}).to_dict("records")
+        rows.append({"record_type":"forecast", "record_id":rid, "forecast_record_id":rid, "model_version":"cosmic-ptp-2", "created_at_utc":datetime.now(timezone.utc).isoformat(), "source_draw_id":source_id, "source_date":str(draws.iloc[-1]["date"]), "half_life":int(half_life), "input_draw_count":int(len(draws)), "predicted_top6":[int(n) for n in ordered[ordered["rank"] > 6].head(6)["number"]], "ranked_universe":snapshot})
     write_learning_log(rows)
     return rows
 
@@ -637,22 +640,26 @@ st.caption("COSMIC 6/45: 6 hành tinh là kết quả kỳ gần nhất; 39 vệ
 with tab8:
     st.subheader("🧠 COSMIC LEARNING LOG — Bộ nhớ học tập dài hạn")
     st.write("Mỗi kỳ nguồn chỉ tạo một bản ghi cho mỗi half-life. Khi có kỳ kế tiếp, hệ thống đối chiếu 6 vệ tinh xếp hạng cao nhất với kết quả thực tế. Nhật ký lưu trạng thái của cả 39 vệ tinh tại thời điểm dự báo.")
-    done = [r for r in learning_records if r.get("hits_top6") is not None]
-    waiting = [r for r in learning_records if r.get("hits_top6") is None]
+    forecasts = [r for r in learning_records if r.get("record_type", "forecast") == "forecast"]
+    evaluations = [r for r in learning_records if r.get("record_type") == "evaluation"]
+    eval_by_id = {r.get("forecast_record_id"): r for r in evaluations}
+    pending = [r for r in forecasts if r.get("forecast_record_id", r.get("record_id")) not in eval_by_id]
     c1, c2, c3 = st.columns(3)
-    c1.metric("Tổng bản ghi", len(learning_records))
-    c2.metric("Đã đối chiếu", len(done))
-    c3.metric("Chờ kỳ tiếp theo", len(waiting))
-    if done:
-        st.metric("Trùng trung bình của nhóm 6 xếp hạng cao", f"{np.mean([r['hits_top6'] for r in done]):.3f}", help="So sánh với mức ngẫu nhiên lý thuyết 0,8; đây chưa phải bằng chứng dự báo.")
-        table = pd.DataFrame([{"Ngày dự báo":r.get("source_date"), "Mã kỳ nguồn":r.get("source_draw_id"), "Half-life":r.get("half_life"), "6 số xếp hạng cao":", ".join(f"{int(n):02d}" for n in r.get("predicted_top6",[])), "Ngày đối chiếu":r.get("actual_date"), "Kết quả thực tế":", ".join(f"{int(n):02d}" for n in r.get("actual_numbers",[])), "Số trùng":r.get("hits_top6")} for r in done])
-        st.dataframe(table.sort_values("Ngày dự báo", ascending=False), use_container_width=True, hide_index=True)
+    c1.metric("Bản dự báo bất biến", len(forecasts))
+    c2.metric("Đã có kết quả đối chiếu", len(evaluations))
+    c3.metric("Đang chờ kỳ tiếp theo", len(pending))
+    if evaluations:
+        hits = [int(r["hits_top6"]) for r in evaluations]
+        st.metric("Số trùng trung bình", f"{np.mean(hits):.3f}", help="Mức ngẫu nhiên lý thuyết cho 6 số so với một kỳ 6/45 là 0,8.")
+        lookup = {r.get("forecast_record_id",r.get("record_id")):r for r in forecasts}
+        table = pd.DataFrame([{"Kỳ dự báo":lookup.get(r.get("forecast_record_id"),{}).get("source_draw_id"), "Ngày dự báo":lookup.get(r.get("forecast_record_id"),{}).get("source_date"), "Phiên bản":lookup.get(r.get("forecast_record_id"),{}).get("model_version"), "6 số đã dự báo":", ".join(f"{int(n):02d}" for n in lookup.get(r.get("forecast_record_id"),{}).get("predicted_top6",[])), "Kỳ kết quả":r.get("actual_draw_id"), "6 số thực tế":", ".join(f"{int(n):02d}" for n in r.get("actual_numbers",[])), "Số trùng":r.get("hits_top6")} for r in evaluations])
+        st.dataframe(table.sort_values("Ngày dự báo",ascending=False), use_container_width=True, hide_index=True)
     else: st.info("Chưa có dự báo nào được đối chiếu với kỳ kế tiếp.")
-    if waiting:
+    if pending:
         st.markdown("**Dự báo đang chờ kết quả**")
-        st.dataframe(pd.DataFrame([{"Mã kỳ nguồn":r.get("source_draw_id"), "Ngày nguồn":r.get("source_date"), "6 số xếp hạng cao":", ".join(f"{int(n):02d}" for n in r.get("predicted_top6",[]))} for r in waiting]), use_container_width=True, hide_index=True)
+        st.dataframe(pd.DataFrame([{"Kỳ nguồn":r.get("source_draw_id"), "Ngày nguồn":r.get("source_date"), "Phiên bản":r.get("model_version", "legacy"), "6 số dự báo":", ".join(f"{int(n):02d}" for n in r.get("predicted_top6",[]))} for r in pending]), use_container_width=True, hide_index=True)
+    st.caption("Nhật ký dùng cấu trúc sự kiện: dự báo được giữ nguyên; kết quả đối chiếu được ghi thành dòng sự kiện mới. Bản ghi cũ không bị sửa đè.")
     payload = "\n".join(json.dumps(r, ensure_ascii=False) for r in learning_records)
-    st.download_button("Tải sao lưu nhật ký JSONL", payload.encode("utf-8"), "cosmic_learning_log.jsonl", "application/jsonl")
     uploaded = st.file_uploader("Khôi phục / hợp nhất nhật ký JSONL", type=["jsonl"])
     if uploaded is not None and st.button("Hợp nhất bản sao lưu"):
         restored = []
