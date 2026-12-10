@@ -201,6 +201,16 @@ def planet_transition_predictor(history, half_life=80, lookback=30):
         raise ValueError("Cần ít nhất hai kỳ quay để tính dự báo chuyển hành tinh.")
 
     current = universe_snapshot(history, half_life)
+
+    # The black-hole analogue is a shared force term in the formation model.
+    # It is recomputed from past data only at each forecast origin.
+    if len(history) >= 40:
+        bh_state, _, _ = black_hole_snapshot(history, half_life, core_count=3)
+        bh_influence = bh_state.set_index("number")["black_hole_influence_score"]
+        current["black_hole_influence_component"] = current["number"].map(bh_influence).fillna(0.0)
+    else:
+        current["black_hole_influence_component"] = 0.0
+
     old_history = history[:-min(lookback, max(1, len(history)//3))]
     if len(old_history) < 40:
         old_history = history[:max(1, len(history)-1)]
@@ -225,13 +235,17 @@ def planet_transition_predictor(history, half_life=80, lookback=30):
     current["ptp_cycle_component"] = zscore(np.log1p(current["draws_since_seen"]))
     current["ptp_gravity_component"] = zscore(current["gravity_centrality"])
     current["ptp_acceleration_component"] = zscore(current["momentum_acceleration"])
+    current["ptp_black_hole_component"] = zscore(current["black_hole_influence_component"])
 
+    # Integrated cosmic formation score: black-hole influence is one of six
+    # interacting statistical factors, not a guaranteed physical force.
     current["ptp_score"] = (
-        0.25 * current["ptp_momentum_component"] +
-        0.20 * current["ptp_frequency_component"] +
-        0.15 * current["ptp_cycle_component"] +
-        0.20 * current["ptp_gravity_component"] +
-        0.20 * current["ptp_acceleration_component"]
+        0.22 * current["ptp_momentum_component"] +
+        0.17 * current["ptp_frequency_component"] +
+        0.13 * current["ptp_cycle_component"] +
+        0.18 * current["ptp_gravity_component"] +
+        0.15 * current["ptp_acceleration_component"] +
+        0.15 * current["ptp_black_hole_component"]
     )
     current["formation_score"] = current["ptp_score"]
     current["distance_to_planet"] = np.maximum(current["rank"] - 6, 0)
@@ -714,11 +728,12 @@ def planetary_universe(history, half_life=80):
     # Rebirth score emphasizes current kinetic signals and co-occurrence gravity.
     # All components are standardized research indicators, not probabilities.
     result["rebirth_score"] = (
-        0.30 * result["ptp_momentum_component"] +
-        0.25 * result["ptp_gravity_component"] +
-        0.20 * result["ptp_acceleration_component"] +
-        0.15 * result["ptp_frequency_component"] +
-        0.10 * zscore(result["mass_score"])
+        0.25 * result["ptp_momentum_component"] +
+        0.20 * result["ptp_gravity_component"] +
+        0.18 * result["ptp_acceleration_component"] +
+        0.12 * result["ptp_frequency_component"] +
+        0.10 * zscore(result["mass_score"]) +
+        0.15 * result["ptp_black_hole_component"]
     )
     result["rebirth_status"] = np.select(
         [
