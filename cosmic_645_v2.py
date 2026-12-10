@@ -541,7 +541,7 @@ def black_hole_snapshot(history, half_life=80, core_count=3):
     _, _, _, affinity = cosmic_scores(history, half_life)
     core_count = int(np.clip(core_count, 1, 6))
     core_score = zscore(snap["mass_score"]) + zscore(snap["gravity_centrality"])
-    core_idx = np.argsort(core_score.to_numpy())[-core_count:]
+    core_idx = np.argsort(core_score)[-core_count:]
     core_numbers = (core_idx + 1).tolist()
 
     # Average shrunk association to the core; exclude self-links.
