@@ -69,7 +69,7 @@ def update_learning_log(draws, universe, half_life):
             if str(forecast.get("source_draw_id")) != source_id: continue
             if forecast.get("forecast_record_id", forecast.get("record_id")) in evaluated: continue
             actual = [int(n) for n in draws.iloc[i + 1]["numbers"]]
-            rows.append({"record_type":"evaluation", "forecast_record_id":forecast.get("forecast_record_id", forecast.get("record_id")), "source_draw_id":source_id, "actual_draw_id":ids[i+1], "actual_date":str(draws.iloc[i+1]["date"]), "actual_numbers":actual, "hits_top6":len(set(forecast.get("predicted_top6", [])).intersection(actual)), "evaluated_at_utc":datetime.now(timezone.utc).isoformat()})
+            rows.append({"record_type":"evaluation", "record_id":f"evaluation|{forecast.get('forecast_record_id', forecast.get('record_id'))}", "forecast_record_id":forecast.get("forecast_record_id", forecast.get("record_id")), "source_draw_id":source_id, "actual_draw_id":ids[i+1], "actual_date":str(draws.iloc[i+1]["date"]), "actual_numbers":actual, "hits_top6":len(set(forecast.get("predicted_top6", [])).intersection(actual)), "evaluated_at_utc":datetime.now(timezone.utc).isoformat()})
             evaluated.add(forecast.get("forecast_record_id", forecast.get("record_id")))
     source_id = str(draws.iloc[-1]["id"])
     rid = f"{source_id}|half-life={int(half_life)}|model=cosmic-ptp-2"
