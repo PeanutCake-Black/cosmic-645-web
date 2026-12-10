@@ -351,6 +351,82 @@ def formation_backtest(df, test_draws=300, half_life=80, horizons=(5, 10, 20)):
         summaries[f"random6_control_entry_rate_{h}_draws"] = float(random_control[col].mean())
     return out, summaries
 
+
+def self_learning_backtest(df, test_draws=150, half_life=80, horizons=(1, 3, 5)):
+    """
+    Reproducible walk-forward evaluation of the variable-size candidate pool.
+    At each origin, candidates are selected using past data only. For each
+    horizon, compare the candidate pool with a random pool of exactly equal size.
+    This is retrospective replay, not a persistent pre-draw forecast ledger.
+    """
+    total = len(df)
+    max_h = max(horizons)
+    start = max(100, total - int(test_draws))
+    stop = total - max_h + 1
+    if start >= stop:
+        return pd.DataFrame(), {}
+
+    rows = []
+    for t in range(start, stop):
+        history = df.loc[:t-1, "numbers"].tolist()
+        snap = planetary_universe(history, half_life)
+        satellites = snap[snap["rank"] > 6].copy()
+        candidates = satellites[
+            (satellites["ptp_score"] >= 0.50) |
+            ((satellites["planetary_status"] == "FORMER_PLANET") &
+             (satellites["rebirth_score"] >= 0.35))
+        ].copy()
+        candidates = candidates.sort_values(
+            ["ptp_score", "rebirth_score", "mass_score", "number"],
+            ascending=[False, False, False, True]
+        )
+        candidate_set = set(candidates["number"].astype(int).tolist())
+        pool_size = len(candidate_set)
+        top6 = set(satellites.sort_values(
+            ["ptp_score", "mass_score", "number"],
+            ascending=[False, False, True]
+        ).head(6)["number"].astype(int).tolist())
+        rng = np.random.default_rng(645000 + t)
+        random_pool = set(rng.choice(np.arange(1, 46), size=pool_size,
+                                     replace=False).astype(int).tolist()) if pool_size else set()
+        random6 = set(rng.choice(np.arange(1, 46), size=6,
+                                 replace=False).astype(int).tolist())
+        future = [set(int(n) for n in df.iloc[t+j]["numbers"])
+                  for j in range(max_h)]
+        row = {
+            "origin_date": str(df.iloc[t-1]["date"]),
+            "target_date": str(df.iloc[t]["date"]),
+            "candidate_count": pool_size,
+            "candidate_numbers": " ".join(f"{n:02d}" for n in sorted(candidate_set)),
+            "ptp_top6_hits_next_draw": len(top6 & future[0]),
+            "random_top6_hits_next_draw": len(random6 & future[0]),
+        }
+        for h in horizons:
+            actual_union = set().union(*future[:h])
+            candidate_hits = len(candidate_set & actual_union)
+            random_hits = len(random_pool & actual_union)
+            row[f"candidate_hits_{h}d"] = candidate_hits
+            row[f"random_hits_{h}d"] = random_hits
+            row[f"candidate_precision_{h}d"] = candidate_hits / pool_size if pool_size else np.nan
+            row[f"candidate_recall_{h}d"] = candidate_hits / len(actual_union) if actual_union else np.nan
+        rows.append(row)
+
+    result = pd.DataFrame(rows)
+    summary = {
+        "origins_tested": int(len(result)),
+        "mean_candidate_pool_size": float(result["candidate_count"].mean()),
+        "mean_ptp_top6_hits_next_draw": float(result["ptp_top6_hits_next_draw"].mean()),
+        "mean_random_top6_hits_next_draw": float(result["random_top6_hits_next_draw"].mean()),
+        "theoretical_random_top6_hits": 0.8,
+    }
+    for h in horizons:
+        summary[f"candidate_mean_hits_{h}_draws"] = float(result[f"candidate_hits_{h}d"].mean())
+        summary[f"matched_random_mean_hits_{h}_draws"] = float(result[f"random_hits_{h}d"].mean())
+        summary[f"candidate_precision_{h}_draws"] = float(result[f"candidate_precision_{h}d"].mean())
+        summary[f"candidate_recall_{h}_draws"] = float(result[f"candidate_recall_{h}d"].mean())
+    return result, summary
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--url", default=URL)
