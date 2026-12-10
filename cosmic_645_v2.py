@@ -427,6 +427,92 @@ def self_learning_backtest(df, test_draws=150, half_life=80, horizons=(1, 3, 5))
     return result, summary
 
 
+
+def orbit_trajectory(df, number, half_life=80, max_points=250, min_history=40):
+    """
+    Reconstruct one number's path through statistical state space.
+    Coordinates are descriptive features, not physical positions or forces.
+    Every point uses only draws available before that point (no look-ahead).
+    """
+    number = int(number)
+    if number < 1 or number > N_NUMBERS:
+        raise ValueError("Số cần xem phải nằm trong khoảng 1-45.")
+    total = len(df)
+    start = max(int(min_history), total - int(max_points))
+    rows = []
+    for t in range(start, total + 1):
+        history = df.loc[:t-1, "numbers"].tolist()
+        score, freq, recent, affinity = cosmic_scores(history, half_life)
+        centrality = zscore(affinity.sum(axis=1))
+        _, _, slow_recent, _ = cosmic_scores(history, max(half_life * 2.5, 120))
+        seen_gap = len(history)
+        for age, draw in enumerate(reversed(history)):
+            if number in draw:
+                seen_gap = age
+                break
+        ix = number - 1
+        rows.append({
+            "origin_index": t,
+            "date": str(df.iloc[t-1]["date"]) if t > 0 else "",
+            "frequency_state": float(freq[ix]),
+            "momentum_state": float(recent[ix]),
+            "gravity_state": float(centrality[ix]),
+            "acceleration_state": float(recent[ix] - slow_recent[ix]),
+            "draws_since_seen": int(seen_gap),
+            "mass_state": float(score[ix]),
+        })
+    out = pd.DataFrame(rows)
+    out["x_orbit"] = out["momentum_state"]
+    out["y_orbit"] = out["frequency_state"]
+    return out
+
+
+def orbit_randomness_audit(df, test_draws=300, permutations=399, max_lag=5):
+    """
+    Test temporal dependence in consecutive draw overlap.
+    Permuting whole draw order preserves each draw's six-number composition and
+    marginal frequencies while breaking chronological order.
+    The max-deviation statistic controls the family of tested lags 1..max_lag.
+    """
+    total = len(df)
+    start = max(1, total - int(test_draws))
+    draws = [set(int(n) for n in xs) for xs in df.loc[start-1:, "numbers"].tolist()]
+    if len(draws) <= max_lag + 5:
+        raise ValueError("Chưa đủ số kỳ để kiểm định quỹ đạo thời gian.")
+    def lag_means(seq):
+        return np.array([
+            np.mean([len(seq[i] & seq[i-lag]) for i in range(lag, len(seq))])
+            for lag in range(1, max_lag + 1)
+        ], dtype=float)
+    observed = lag_means(draws)
+    expected = 6.0 * 6.0 / 45.0
+    observed_stat = float(np.max(np.abs(observed - expected)))
+    rng = np.random.default_rng(6452026)
+    null_stats = np.empty(int(permutations), dtype=float)
+    for b in range(int(permutations)):
+        order = rng.permutation(len(draws))
+        shuffled = [draws[i] for i in order]
+        null_stats[b] = np.max(np.abs(lag_means(shuffled) - expected))
+    p_value = float((1 + np.sum(null_stats >= observed_stat)) / (len(null_stats) + 1))
+    table = pd.DataFrame({
+        "lag": np.arange(1, max_lag + 1),
+        "observed_mean_overlap": observed,
+        "random_theoretical_overlap": expected,
+        "difference_from_random": observed - expected,
+    })
+    return table, {
+        "draws_tested": int(len(draws)),
+        "permutations": int(permutations),
+        "max_abs_deviation": observed_stat,
+        "permutation_p_value": p_value,
+        "interpretation": (
+            "Chưa thấy bằng chứng đủ mạnh về phụ thuộc theo thời gian ở các độ trễ đã kiểm tra."
+            if p_value >= 0.05 else
+            "Có tín hiệu lệch khỏi mô hình hoán vị; cần kiểm tra lại dữ liệu và xác nhận trên giai đoạn độc lập."
+        ),
+    }
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--url", default=URL)
