@@ -440,6 +440,44 @@ def planetary_universe(history, half_life=80):
 
     result = pd.concat([planet_rows, satellite_rows], ignore_index=True)
     result["rank"] = result["rank"].astype(int)
+
+    # Planet Rebirth: preserve each number's historical identity and evaluate
+    # whether a former planet is rebuilding momentum/gravitational links.
+    prior_numbers = set(
+        int(n) for draw in history[:-1] for n in draw
+    )
+    result["has_been_planet_before"] = result["number"].isin(prior_numbers)
+    result["former_planet"] = (
+        result["has_been_planet_before"] & ~result["number"].isin(active)
+    )
+    result["last_seen_gap"] = result["draws_since_seen"].astype(int)
+
+    # Rebirth score emphasizes current kinetic signals and co-occurrence gravity.
+    # All components are standardized research indicators, not probabilities.
+    result["rebirth_score"] = (
+        0.30 * result["ptp_momentum_component"] +
+        0.25 * result["ptp_gravity_component"] +
+        0.20 * result["ptp_acceleration_component"] +
+        0.15 * result["ptp_frequency_component"] +
+        0.10 * zscore(result["mass_score"])
+    )
+    result["rebirth_status"] = np.select(
+        [
+            result["number"].isin(active),
+            result["former_planet"] & (result["rebirth_score"] >= 0.35),
+            (result["rank"] > 6) & (result["ptp_momentum_component"] >= 0.35) &
+                (result["ptp_acceleration_component"] > 0),
+            result["rank"] > 6,
+        ],
+        ["ACTIVE_PLANET", "REBIRTH_CANDIDATE", "RISING_SATELLITE", "DORMANT_OR_STABLE"],
+        default="SATELLITE"
+    )
+    result["rebirth_rank"] = 0
+    rebirth_order = result[result["rank"] > 6].sort_values(
+        ["rebirth_score", "ptp_score", "number"], ascending=[False, False, True]
+    )
+    result.loc[rebirth_order.index, "rebirth_rank"] = np.arange(1, len(rebirth_order) + 1)
+
     return result.sort_values("rank").reset_index(drop=True)
 
 
