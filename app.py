@@ -118,7 +118,8 @@ latest_date = str(draws.iloc[-1]["date"])
 latest_id = str(draws.iloc[-1]["id"])
 planets = universe[universe["rank"] <= 6].copy()
 satellites = universe[universe["rank"] > 6].copy()
-candidates = satellites.sort_values("ptp_score", ascending=False).head(10)
+candidates = satellites[(satellites["ptp_score"] >= 0.50) | ((satellites["planetary_status"] == "FORMER_PLANET") & (satellites["rebirth_score"] >= 0.35))].sort_values(["ptp_score", "rebirth_score", "mass_score", "number"], ascending=[False, False, False, True]).copy()
+watchlist = satellites[(satellites["ptp_score"] >= 0.00) & (satellites["ptp_score"] < 0.50)].sort_values("ptp_score", ascending=False).copy()
 
 m1, m2, m3, m4 = st.columns(4)
 m1.metric("Số kỳ dữ liệu", f"{len(draws):,}")
@@ -152,73 +153,81 @@ with tab1:
 
 with tab2:
     st.subheader("🔭 Dự báo hình thành hành tinh — kỳ quay kế tiếp")
-    st.caption("Bảng này chọn 6 vệ tinh có điểm PTP cao nhất tại thời điểm hiện tại làm nhóm ứng viên theo dõi cho kỳ kế tiếp. Đây không phải khẳng định 6 số đó chắc chắn xuất hiện; kết quả thực tế vẫn có thể là bất kỳ 6 số nào trong 45 số.")
-    next_candidates = satellites.sort_values(
-        ["ptp_score", "mass_score", "number"], ascending=[False, False, True]
-    ).head(6).copy()
-    next_cols = st.columns(6)
-    for i, (_, row) in enumerate(next_candidates.iterrows()):
-        next_cols[i].metric(
-            f"Ứng viên {i+1}",
-            f"{int(row['number']):02d}",
-            f"PTP {float(row['ptp_score']):.3f}"
-        )
-    next_display = next_candidates[[
-        "number", "ptp_rank", "ptp_score", "ptp_momentum_component",
-        "ptp_frequency_component", "ptp_cycle_component",
-        "ptp_gravity_component", "ptp_acceleration_component",
-        "planetary_status", "rebirth_status"
-    ]].rename(columns={
-        "number": "Số ứng viên", "ptp_rank": "Hạng dự báo",
-        "ptp_score": "Điểm PTP", "ptp_momentum_component": "Động lượng",
-        "ptp_frequency_component": "Tần suất", "ptp_cycle_component": "Chu kỳ vắng mặt",
-        "ptp_gravity_component": "Lực hút liên kết",
-        "ptp_acceleration_component": "Gia tốc",
-        "planetary_status": "Trạng thái hiện tại",
-        "rebirth_status": "Khả năng tái sinh"
-    })
-    st.dataframe(next_display.style.format({
-        "Điểm PTP": "{:.3f}", "Động lượng": "{:.3f}",
-        "Tần suất": "{:.3f}", "Chu kỳ vắng mặt": "{:.3f}",
-        "Lực hút liên kết": "{:.3f}", "Gia tốc": "{:.3f}"
-    }), use_container_width=True, hide_index=True)
-    st.download_button(
-        "Tải 6 ứng viên kỳ kế tiếp (CSV)",
-        next_display.to_csv(index=False).encode("utf-8-sig"),
-        "cosmic_next_draw_planet_candidates.csv", "text/csv"
-    )
-
+    st.caption("Số lượng ứng viên không cố định ở 6. Danh sách gồm các vệ tinh vượt ngưỡng tín hiệu hình thành và cựu hành tinh có tín hiệu tái sinh mạnh. Sáu hành tinh chính thức chỉ được xác nhận sau khi cập nhật kết quả kỳ mới.")
+    k1, k2, k3 = st.columns(3)
+    k1.metric("Ứng viên tín hiệu mạnh", len(candidates))
+    k2.metric("Đang theo dõi", len(watchlist))
+    k3.metric("Hành tinh chính thức", 6, help="Lấy từ 6 số của kỳ quay mới nhất.")
+    if not candidates.empty:
+        st.markdown("#### Nhóm có tín hiệu hình thành mạnh")
+        strong = candidates[[
+            "number", "ptp_rank", "ptp_score", "rebirth_score",
+            "ptp_momentum_component", "ptp_frequency_component",
+            "ptp_cycle_component", "ptp_gravity_component",
+            "ptp_acceleration_component", "planetary_status",
+            "rebirth_status", "candidate_status"
+        ]].rename(columns={
+            "number": "Số ứng viên", "ptp_rank": "Hạng PTP",
+            "ptp_score": "Điểm hình thành", "rebirth_score": "Điểm tái sinh",
+            "ptp_momentum_component": "Động lượng",
+            "ptp_frequency_component": "Tần suất dài hạn",
+            "ptp_cycle_component": "Chu kỳ vắng mặt",
+            "ptp_gravity_component": "Lực hút liên kết",
+            "ptp_acceleration_component": "Gia tốc",
+            "planetary_status": "Trạng thái hiện tại",
+            "rebirth_status": "Trạng thái tái sinh",
+            "candidate_status": "Cấp tín hiệu"
+        })
+        st.dataframe(strong.style.format({
+            "Điểm hình thành": "{:.3f}", "Điểm tái sinh": "{:.3f}",
+            "Động lượng": "{:.3f}", "Tần suất dài hạn": "{:.3f}",
+            "Chu kỳ vắng mặt": "{:.3f}", "Lực hút liên kết": "{:.3f}",
+            "Gia tốc": "{:.3f}"
+        }), use_container_width=True, hide_index=True)
+        st.download_button("Tải danh sách ứng viên hình thành (CSV)",
+            strong.to_csv(index=False).encode("utf-8-sig"),
+            "cosmic_planet_formation_candidates.csv", "text/csv")
+    else:
+        st.info("Hiện chưa có vệ tinh nào vượt ngưỡng tín hiệu mạnh. Điều này không có nghĩa kỳ tới không có hành tinh mới.")
+    if not watchlist.empty:
+        with st.expander(f"Nhóm theo dõi — {len(watchlist)} vệ tinh"):
+            st.dataframe(watchlist[[
+                "number", "ptp_rank", "ptp_score", "rebirth_score",
+                "planetary_status", "rebirth_status", "candidate_status"
+            ]].rename(columns={
+                "number": "Số", "ptp_rank": "Hạng PTP",
+                "ptp_score": "Điểm PTP", "rebirth_score": "Điểm tái sinh",
+                "planetary_status": "Trạng thái hiện tại",
+                "rebirth_status": "Trạng thái tái sinh",
+                "candidate_status": "Cấp tín hiệu"
+            }).style.format({"Điểm PTP": "{:.3f}", "Điểm tái sinh": "{:.3f}"}),
+                use_container_width=True, hide_index=True)
     st.divider()
-    st.subheader("Planet Transition Predictor — Radar vệ tinh")
-    st.caption("6 hành tinh là kết quả kỳ gần nhất. 39 vệ tinh được xếp theo PTP Score gồm 5 tín hiệu: động lượng 25%, tần suất dài hạn 20%, chu kỳ vắng mặt 15%, liên kết đồng xuất hiện 20%, gia tốc động lượng 20%. Đây là điểm xếp hạng nghiên cứu, không phải xác suất trúng.")
-    display = candidates[[
-        "number", "rank", "ptp_rank", "planetary_status", "ptp_score",
+    st.subheader("Planet Transition Predictor — toàn bộ 39 vệ tinh")
+    st.caption("PTP xếp hạng toàn bộ vệ tinh theo năm tín hiệu: động lượng 25%, tần suất dài hạn 20%, chu kỳ vắng mặt 15%, lực hút đồng xuất hiện 20%, gia tốc 20%. Đây là điểm nghiên cứu, không phải xác suất.")
+    display = satellites[[
+        "number", "ptp_rank", "planetary_status", "ptp_score",
         "ptp_momentum_component", "ptp_frequency_component", "ptp_cycle_component",
-        "ptp_gravity_component", "ptp_acceleration_component", "draws_since_seen", "candidate_status"
+        "ptp_gravity_component", "ptp_acceleration_component", "draws_since_seen",
+        "candidate_status"
     ]].rename(columns={
-        "number": "Số", "rank": "Vị trí quỹ đạo", "ptp_rank": "Hạng PTP",
+        "number": "Số", "ptp_rank": "Hạng PTP",
         "planetary_status": "Trạng thái hành tinh", "ptp_score": "Điểm PTP",
         "ptp_momentum_component": "Động lượng", "ptp_frequency_component": "Tần suất dài hạn",
         "ptp_cycle_component": "Chu kỳ vắng mặt", "ptp_gravity_component": "Liên kết đồng xuất hiện",
         "ptp_acceleration_component": "Gia tốc động lượng", "draws_since_seen": "Số kỳ vắng mặt",
-        "candidate_status": "Trạng thái"
+        "candidate_status": "Cấp tín hiệu"
     })
     st.dataframe(display.style.format({
         "Điểm PTP": "{:.3f}", "Động lượng": "{:.3f}", "Tần suất dài hạn": "{:.3f}",
         "Chu kỳ vắng mặt": "{:.3f}", "Liên kết đồng xuất hiện": "{:.3f}",
         "Gia tốc động lượng": "{:.3f}"
     }), use_container_width=True, hide_index=True)
-    st.info("Khi kỳ quay mới xuất hiện, 6 số thực tế trở thành hành tinh. PTP chỉ xếp hạng 39 vệ tinh để theo dõi ứng viên; chu kỳ vắng mặt không có nghĩa một số đã đến lượt xuất hiện.")
-    st.download_button("Tải danh sách ứng viên (CSV)",
-                       display.to_csv(index=False).encode("utf-8-sig"),
-                       "cosmic_ptp_candidates.csv", "text/csv")
-
+    st.info("Khi có kết quả mới, đúng 6 số thực tế chuyển thành hành tinh. Danh sách ứng viên được tính lại; không có giới hạn cứng 6 ứng viên.")
     st.divider()
     st.subheader("♻️ Planet Rebirth — Radar tái sinh hành tinh")
-    st.caption("Bảng này giữ dấu vết các số từng xuất hiện ở những kỳ trước và xếp hạng khả năng quay lại theo động lượng, lực liên kết, gia tốc, tần suất và khối lượng thống kê. Điểm tái sinh là chỉ số nghiên cứu, không phải xác suất.")
-    rebirth = satellites.sort_values(
-        ["rebirth_score", "ptp_score", "number"], ascending=[False, False, True]
-    ).head(15).copy()
+    st.caption("Các cựu hành tinh giữ lịch sử riêng và có thể quay lại nhóm ứng viên khi động lượng, lực liên kết và gia tốc tăng trở lại.")
+    rebirth = satellites.sort_values(["rebirth_score", "ptp_score", "number"], ascending=[False, False, True]).head(15).copy()
     rebirth_display = rebirth[[
         "number", "rebirth_rank", "former_planet", "rebirth_score",
         "ptp_momentum_component", "ptp_gravity_component",
@@ -235,8 +244,8 @@ with tab2:
         "Lực hút": "{:.3f}", "Gia tốc": "{:.3f}"
     }), use_container_width=True, hide_index=True)
     st.download_button("Tải bảng tái sinh (CSV)",
-                       rebirth_display.to_csv(index=False).encode("utf-8-sig"),
-                       "cosmic_planet_rebirth.csv", "text/csv")
+        rebirth_display.to_csv(index=False).encode("utf-8-sig"),
+        "cosmic_planet_rebirth.csv", "text/csv")
 
 with tab3:
     st.subheader("Lịch sử kết quả Power 6/45")
