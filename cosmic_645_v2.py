@@ -382,9 +382,6 @@ def main():
     print("Formation score là điểm xếp hạng nghiên cứu, không phải xác suất trúng Vietlott.")
     print("Mô hình không làm thay đổi xác suất toán học của một kỳ quay công bằng.")
 
-if __name__ == "__main__":
-    main()
-
 
 def planetary_universe(history, half_life=80):
     """
@@ -444,3 +441,7 @@ def planetary_universe(history, half_life=80):
     result = pd.concat([planet_rows, satellite_rows], ignore_index=True)
     result["rank"] = result["rank"].astype(int)
     return result.sort_values("rank").reset_index(drop=True)
+
+
+if __name__ == "__main__":
+    main()
