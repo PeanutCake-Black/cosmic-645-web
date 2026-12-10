@@ -10,7 +10,7 @@ import streamlit as st
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
 from cosmic_645_v2 import (
-    URL, load_draws, planetary_universe, evaluate, formation_backtest, planet_transition_backtest, self_learning_backtest, orbit_trajectory, orbit_randomness_audit
+    URL, load_draws, planetary_universe, evaluate, formation_backtest, planet_transition_backtest, self_learning_backtest, orbit_trajectory, orbit_randomness_audit, black_hole_snapshot, black_hole_backtest
 )
 
 st.set_page_config(
@@ -127,8 +127,8 @@ m2.metric("Kỳ mới nhất", latest_date or "Không rõ")
 m3.metric("Hành tinh", "6")
 m4.metric("Vệ tinh", "39")
 
-tab1, tab2, tab3, tab4, tab5, tab6 = st.tabs([
-    "🌌 Bản đồ vũ trụ", "🪐 Hình thành hành tinh", "📚 Lịch sử", "🧪 Kiểm định mô hình", "🧠 Tự học & tự đánh giá", "🛰️ Quỹ đạo & động lực học"
+tab1, tab2, tab3, tab4, tab5, tab6, tab7 = st.tabs([
+    "🌌 Bản đồ vũ trụ", "🪐 Hình thành hành tinh", "📚 Lịch sử", "🧪 Kiểm định mô hình", "🧠 Tự học & tự đánh giá", "🛰️ Quỹ đạo & động lực học", "🕳️ Hố đen & vùng ảnh hưởng"
 ])
 
 with tab1:
@@ -475,3 +475,112 @@ with tab6:
 
 st.divider()
 st.caption("COSMIC 6/45: 6 hành tinh là kết quả kỳ gần nhất; 39 vệ tinh được xếp hạng nghiên cứu bằng thống kê. Nếu kỳ quay công bằng và độc lập, lịch sử không làm thay đổi xác suất toán học của mỗi bộ số.")
+
+
+with tab7:
+    st.subheader("🕳️ COSMIC BLACK HOLE — Mô hình lõi hút thống kê")
+    st.markdown(
+        "Hố đen giả lập được xem là một lõi gồm các số có khối lượng thống kê và "
+        "độ liên kết đồng xuất hiện cao. Các vệ tinh được xếp theo mức liên kết với lõi "
+        "và độ gần trong không gian trạng thái."
+    )
+    st.warning(
+        "Đây là phép tương tự toán học để kiểm nghiệm dữ liệu, không phải hố đen vật lý. "
+        "Chân trời sự kiện được đặt theo phân vị 90% của lực liên kết trong từng lần quan sát; "
+        "nó không phải xác suất một số sẽ xuất hiện."
+    )
+    bh1, bh2 = st.columns(2)
+    with bh1:
+        bh_core_count = st.select_slider("Số thiên thể trong lõi", options=[1, 2, 3, 4, 5, 6], value=3)
+    with bh2:
+        st.caption("Lõi được xác định lại từ dữ liệu lịch sử tại mỗi thời điểm; không cố định trước các con số.")
+    try:
+        bh_model, bh_core, bh_horizon = black_hole_snapshot(history, half_life, int(bh_core_count))
+        st.metric("Lõi hố đen thống kê", " · ".join(f"{n:02d}" for n in sorted(bh_core)))
+        st.metric("Ngưỡng chân trời sự kiện (phân vị 90%)", f"{bh_horizon:.4f}")
+        bh_plot = go.Figure()
+        bh_colors = bh_model["black_hole_influence_score"]
+        bh_sizes = np.where(bh_model["black_hole_core"], 25, 10 + 5 * np.maximum(bh_colors, 0))
+        bh_plot.add_trace(go.Scatter(
+            x=bh_model["black_hole_distance"], y=bh_model["black_hole_pull"],
+            mode="markers+text", text=bh_model["number"].astype(str),
+            textposition="top center",
+            marker=dict(size=bh_sizes, color=bh_colors, colorscale="Plasma",
+                        showscale=True, colorbar=dict(title="Ảnh hưởng")),
+            customdata=bh_model[["black_hole_status", "black_hole_influence_score",
+                                 "mass_score", "gravity_centrality"]].to_numpy(),
+            hovertemplate=("Số %{text}<br>Khoảng cách lõi: %{x:.3f}"
+                           "<br>Lực hút liên kết: %{y:.3f}"
+                           "<br>Trạng thái: %{customdata[0]}"
+                           "<br>Điểm ảnh hưởng: %{customdata[1]:.3f}"
+                           "<br>Khối lượng: %{customdata[2]:.3f}"
+                           "<br>Trung tâm liên kết: %{customdata[3]:.3f}<extra></extra>")
+        ))
+        bh_plot.update_layout(
+            height=540, template="plotly_dark",
+            xaxis_title="Khoảng cách trong không gian trạng thái tới lõi",
+            yaxis_title="Liên kết đồng xuất hiện trung bình với lõi",
+            paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
+            margin=dict(l=20, r=20, t=25, b=20)
+        )
+        st.plotly_chart(bh_plot, use_container_width=True)
+        bh_display = bh_model[[
+            "number", "rank", "black_hole_status", "black_hole_pull",
+            "black_hole_distance", "black_hole_influence_score",
+            "mass_score", "gravity_centrality"
+        ]].rename(columns={
+            "number": "Số", "rank": "Hạng vũ trụ", "black_hole_status": "Vùng",
+            "black_hole_pull": "Lực hút lõi", "black_hole_distance": "Khoảng cách lõi",
+            "black_hole_influence_score": "Điểm ảnh hưởng",
+            "mass_score": "Khối lượng thống kê", "gravity_centrality": "Trung tâm liên kết"
+        })
+        st.dataframe(bh_display.style.format({
+            "Lực hút lõi": "{:.4f}", "Khoảng cách lõi": "{:.3f}",
+            "Điểm ảnh hưởng": "{:.3f}", "Khối lượng thống kê": "{:.3f}",
+            "Trung tâm liên kết": "{:.3f}"
+        }), use_container_width=True, hide_index=True)
+        st.download_button("Tải bản đồ hố đen (CSV)",
+            bh_display.to_csv(index=False).encode("utf-8-sig"),
+            "cosmic_black_hole_map.csv", "text/csv")
+    except Exception as exc:
+        st.error(f"Không dựng được mô hình hố đen: {exc}")
+
+    st.divider()
+    st.subheader("🔬 Kiểm định khả năng hút — walk-forward")
+    st.caption(
+        "Tại mỗi mốc lịch sử, lõi và vùng ảnh hưởng được tính lại chỉ từ dữ liệu trước đó. "
+        "Chọn 6 vệ tinh có điểm ảnh hưởng cao nhất rồi so sánh với 6 số ngẫu nhiên trong cùng nhóm vệ tinh."
+    )
+    bh_test_n = st.slider("Số kỳ kiểm định hố đen", 50, min(300, max(50, len(draws)-101)),
+                          min(100, max(50, len(draws)-101)), 25, key="bh_test_n")
+    if st.button("▶ Chạy kiểm định mô hình hố đen", type="primary"):
+        try:
+            with st.spinner("Đang tái dựng lõi và kiểm định từng kỳ..."):
+                bh_test, bh_summary = black_hole_backtest(
+                    draws, int(bh_test_n), half_life, int(bh_core_count)
+                )
+            st.session_state["black_hole_result"] = (bh_test, bh_summary)
+        except Exception as exc:
+            st.error(f"Không thể kiểm định hố đen: {exc}")
+    if "black_hole_result" in st.session_state:
+        bh_test, bh_summary = st.session_state["black_hole_result"]
+        c1, c2, c3 = st.columns(3)
+        c1.metric("Hố đen: trùng TB", f'{bh_summary["black_hole_mean_hits"]:.3f}')
+        c2.metric("Ngẫu nhiên: trùng TB", f'{bh_summary["random_mean_hits"]:.3f}')
+        c3.metric("Mức ngẫu nhiên lý thuyết", "0,8")
+        st.json(bh_summary)
+        st.dataframe(bh_test.tail(30), use_container_width=True, hide_index=True)
+        st.download_button("Tải kiểm định hố đen (CSV)",
+            bh_test.to_csv(index=False).encode("utf-8-sig"),
+            "cosmic_black_hole_backtest.csv", "text/csv")
+    st.divider()
+    st.subheader("📏 Tiêu chuẩn đánh giá độ tin cậy")
+    st.markdown(
+        "- **Chưa đạt:** kết quả chỉ tốt hơn ngẫu nhiên ở một giai đoạn hoặc số lần thử ít.\\n"
+        "- **Có tín hiệu sơ bộ:** mức trùng trung bình cao hơn 0,8 nhưng khoảng tin cậy còn chồng lấp mức ngẫu nhiên.\\n"
+        "- **Đáng nghiên cứu tiếp:** chênh lệch dương có ý nghĩa thống kê sau hiệu chỉnh việc thử nhiều cấu hình, "
+        "và lặp lại ở các giai đoạn ngoài mẫu khác nhau.\\n"
+        "- **Đáng tin cậy trong phạm vi kiểm định:** có nhật ký dự báo ghi trước kỳ quay, "
+        "kiểm định ngoài mẫu độc lập, hiệu quả lặp lại, không phụ thuộc một vài kỳ bất thường. "
+        "Ngay cả khi đạt các điều kiện này cũng không bảo đảm dự báo kỳ tiếp theo."
+    )
