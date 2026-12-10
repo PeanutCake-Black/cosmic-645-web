@@ -143,7 +143,8 @@ with tab1:
         st.dataframe(universe[[
             "rank", "number", "status", "planetary_status", "planet_age",
             "mass_score", "frequency", "momentum", "momentum_acceleration",
-            "gravity_centrality", "formation_score", "formation_rank", "candidate_status"
+            "gravity_centrality", "formation_score", "formation_rank", "candidate_status",
+            "former_planet", "rebirth_score", "rebirth_rank", "rebirth_status", "last_seen_gap"
         ]], use_container_width=True, hide_index=True)
     st.download_button("Tải bảng 45 thiên thể (CSV)",
                        universe.to_csv(index=False).encode("utf-8-sig"),
@@ -173,6 +174,31 @@ with tab2:
     st.download_button("Tải danh sách ứng viên (CSV)",
                        display.to_csv(index=False).encode("utf-8-sig"),
                        "cosmic_ptp_candidates.csv", "text/csv")
+
+    st.divider()
+    st.subheader("♻️ Planet Rebirth — Radar tái sinh hành tinh")
+    st.caption("Bảng này giữ dấu vết các số từng xuất hiện ở những kỳ trước và xếp hạng khả năng quay lại theo động lượng, lực liên kết, gia tốc, tần suất và khối lượng thống kê. Điểm tái sinh là chỉ số nghiên cứu, không phải xác suất.")
+    rebirth = satellites.sort_values(
+        ["rebirth_score", "ptp_score", "number"], ascending=[False, False, True]
+    ).head(15).copy()
+    rebirth_display = rebirth[[
+        "number", "rebirth_rank", "former_planet", "rebirth_score",
+        "ptp_momentum_component", "ptp_gravity_component",
+        "ptp_acceleration_component", "last_seen_gap", "rebirth_status"
+    ]].rename(columns={
+        "number": "Số", "rebirth_rank": "Hạng tái sinh",
+        "former_planet": "Từng là hành tinh", "rebirth_score": "Điểm tái sinh",
+        "ptp_momentum_component": "Động năng", "ptp_gravity_component": "Lực hút",
+        "ptp_acceleration_component": "Gia tốc", "last_seen_gap": "Số kỳ vắng mặt",
+        "rebirth_status": "Trạng thái tái sinh"
+    })
+    st.dataframe(rebirth_display.style.format({
+        "Điểm tái sinh": "{:.3f}", "Động năng": "{:.3f}",
+        "Lực hút": "{:.3f}", "Gia tốc": "{:.3f}"
+    }), use_container_width=True, hide_index=True)
+    st.download_button("Tải bảng tái sinh (CSV)",
+                       rebirth_display.to_csv(index=False).encode("utf-8-sig"),
+                       "cosmic_planet_rebirth.csv", "text/csv")
 
 with tab3:
     st.subheader("Lịch sử kết quả Power 6/45")
