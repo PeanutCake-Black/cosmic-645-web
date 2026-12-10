@@ -10,7 +10,7 @@ import streamlit as st
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
 from cosmic_645_v2 import (
-    URL, load_draws, planetary_universe, evaluate, formation_backtest, planet_transition_backtest
+    URL, load_draws, planetary_universe, evaluate, formation_backtest, planet_transition_backtest, self_learning_backtest
 )
 
 st.set_page_config(
@@ -128,7 +128,7 @@ m3.metric("Hành tinh", "6")
 m4.metric("Vệ tinh", "39")
 
 tab1, tab2, tab3, tab4 = st.tabs([
-    "🌌 Bản đồ vũ trụ", "🪐 Hình thành hành tinh", "📚 Lịch sử", "🧪 Kiểm định mô hình"
+    "🌌 Bản đồ vũ trụ", "🪐 Hình thành hành tinh", "📚 Lịch sử", "🧪 Kiểm định mô hình", "🧠 Tự học & tự đánh giá"
 ])
 
 with tab1:
@@ -298,6 +298,72 @@ with tab4:
                            "cosmic_walk_forward_backtest.csv", "text/csv")
     else:
         st.caption("Chưa chạy kiểm định trong phiên này.")
+
+
+with tab5:
+    st.subheader("🧠 COSMIC Self-Learning — Tự đánh giá qua dữ liệu")
+    st.markdown(
+        "Mỗi mốc kiểm định dựng lại trạng thái vũ trụ chỉ từ dữ liệu đã có tại thời điểm đó. "
+        "Nhóm ứng viên có số lượng linh hoạt được so sánh với nhóm ngẫu nhiên cùng kích thước."
+    )
+    st.info(
+        "Đây là kiểm định cuốn chiếu tái dựng từ lịch sử, không phải nhật ký dự báo bất biến "
+        "đã được lưu trước mỗi kỳ quay. Trọng số hiện tại chưa tự động thay đổi."
+    )
+    learning_draws = st.number_input(
+        "Số thời điểm lịch sử dùng để đánh giá",
+        min_value=50, max_value=min(500, max(50, len(draws)-101)),
+        value=min(150, max(50, len(draws)-101)), step=25, key="learning_draws"
+    )
+    if st.button("🧠 Chạy tự đánh giá 1 / 3 / 5 kỳ", type="primary"):
+        try:
+            with st.spinner("Đang tái dựng các dự báo quá khứ và đối chiếu kết quả..."):
+                learning_test, learning_summary = self_learning_backtest(
+                    draws, int(learning_draws), half_life, horizons=(1, 3, 5)
+                )
+            st.session_state["learning_result"] = (learning_test, learning_summary)
+        except Exception as exc:
+            st.error(f"Không thể chạy tự đánh giá: {exc}")
+    if "learning_result" in st.session_state:
+        learning_test, learning_summary = st.session_state["learning_result"]
+        if learning_test.empty:
+            st.warning("Chưa đủ dữ liệu để đánh giá các mốc 1, 3 và 5 kỳ.")
+        else:
+            a, b, c = st.columns(3)
+            a.metric("Số lần tái dựng", learning_summary["origins_tested"])
+            b.metric("Quy mô ứng viên TB", f'{learning_summary["mean_candidate_pool_size"]:.1f}')
+            c.metric("PTP Top 6 trúng kỳ kế", f'{learning_summary["mean_ptp_top6_hits_next_draw"]:.3f}')
+            st.subheader("Đối chiếu nhóm ứng viên với nhóm ngẫu nhiên cùng quy mô")
+            comparison = []
+            for h in (1, 3, 5):
+                comparison.append({
+                    "Khoảng đánh giá": f"{h} kỳ",
+                    "Ứng viên: số trùng TB": learning_summary[f"candidate_mean_hits_{h}_draws"],
+                    "Ngẫu nhiên cùng quy mô": learning_summary[f"matched_random_mean_hits_{h}_draws"],
+                    "Precision ứng viên": learning_summary[f"candidate_precision_{h}_draws"],
+                    "Recall ứng viên": learning_summary[f"candidate_recall_{h}_draws"],
+                })
+            st.dataframe(pd.DataFrame(comparison).style.format({
+                "Ứng viên: số trùng TB": "{:.3f}",
+                "Ngẫu nhiên cùng quy mô": "{:.3f}",
+                "Precision ứng viên": "{:.1%}",
+                "Recall ứng viên": "{:.1%}",
+            }), use_container_width=True, hide_index=True)
+            st.caption(
+                "Số trùng ở mốc 3/5 kỳ là số ứng viên xuất hiện ít nhất một lần trong toàn bộ khoảng đó. "
+                "Precision = số ứng viên xuất hiện / quy mô nhóm; Recall = số ứng viên xuất hiện / "
+                "tổng số khác nhau đã quay trong khoảng. Đây không phải xác suất trúng."
+            )
+            st.metric("Mốc ngẫu nhiên lý thuyết cho bộ 6 số", "0,8 số/kỳ")
+            st.json(learning_summary)
+            st.download_button(
+                "Tải nhật ký kiểm định tái dựng (CSV)",
+                learning_test.to_csv(index=False).encode("utf-8-sig"),
+                "cosmic_self_learning_walk_forward.csv", "text/csv"
+            )
+    else:
+        st.caption("Chưa chạy đánh giá trong phiên này.")
+
 
 st.divider()
 st.caption("COSMIC 6/45: 6 hành tinh là kết quả kỳ gần nhất; 39 vệ tinh được xếp hạng nghiên cứu bằng thống kê. Nếu kỳ quay công bằng và độc lập, lịch sử không làm thay đổi xác suất toán học của mỗi bộ số.")
