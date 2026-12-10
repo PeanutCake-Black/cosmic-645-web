@@ -473,8 +473,6 @@ with tab6:
         )
 
 
-st.divider()
-st.caption("COSMIC 6/45: 6 hành tinh là kết quả kỳ gần nhất; 39 vệ tinh được xếp hạng nghiên cứu bằng thống kê. Nếu kỳ quay công bằng và độc lập, lịch sử không làm thay đổi xác suất toán học của mỗi bộ số.")
 
 
 with tab7:
@@ -584,3 +582,6 @@ with tab7:
         "kiểm định ngoài mẫu độc lập, hiệu quả lặp lại, không phụ thuộc một vài kỳ bất thường. "
         "Ngay cả khi đạt các điều kiện này cũng không bảo đảm dự báo kỳ tiếp theo."
     )
+
+st.divider()
+st.caption("COSMIC 6/45: 6 hành tinh là kết quả kỳ gần nhất; 39 vệ tinh được xếp hạng nghiên cứu bằng thống kê. Nếu kỳ quay công bằng và độc lập, lịch sử không làm thay đổi xác suất toán học của mỗi bộ số.")
