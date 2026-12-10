@@ -513,6 +513,101 @@ def orbit_randomness_audit(df, test_draws=300, permutations=399, max_lag=5):
     }
 
 
+
+def black_hole_snapshot(history, half_life=80, core_count=3):
+    """
+    Exploratory statistical black-hole analogue.
+    Core bodies are selected by combined mass and co-occurrence centrality.
+    Pull is measured from shrunk pair affinity to the core; the event horizon
+    is a relative percentile boundary, not a physical boundary or probability.
+    """
+    if len(history) < 40:
+        raise ValueError("Cần tối thiểu 40 kỳ để dựng mô hình hố đen.")
+    snap = universe_snapshot(history, half_life)
+    _, _, _, affinity = cosmic_scores(history, half_life)
+    core_count = int(np.clip(core_count, 1, 6))
+    core_score = zscore(snap["mass_score"]) + zscore(snap["gravity_centrality"])
+    core_idx = np.argsort(core_score.to_numpy())[-core_count:]
+    core_numbers = (core_idx + 1).tolist()
+
+    # Average shrunk association to the core; exclude self-links.
+    pull = np.zeros(N_NUMBERS, dtype=float)
+    for i in range(N_NUMBERS):
+        valid = [j for j in core_idx if j != i]
+        pull[i] = float(np.mean(affinity[i, valid])) if valid else 0.0
+    # A core member is part of the core by definition.
+    pull[core_idx] = np.maximum(pull[core_idx], np.max(pull) if len(pull) else 0.0)
+    pull_z = zscore(pull)
+
+    state = snap[["momentum", "frequency", "gravity_centrality"]].to_numpy(dtype=float)
+    core_state = state[core_idx]
+    distances = np.sqrt(((state[:, None, :] - core_state[None, :, :]) ** 2).sum(axis=2))
+    distance = distances.min(axis=1)
+    proximity = -zscore(distance)
+    influence_score = 0.65 * pull_z + 0.35 * proximity
+
+    noncore = np.array([i for i in range(N_NUMBERS) if i not in set(core_idx)], dtype=int)
+    positive_pull = pull[noncore]
+    horizon = float(np.quantile(positive_pull, 0.90)) if len(positive_pull) else 0.0
+    influence_zone = float(np.quantile(positive_pull, 0.75)) if len(positive_pull) else 0.0
+
+    out = snap.copy()
+    out["black_hole_core"] = out["number"].isin(core_numbers)
+    out["black_hole_pull"] = pull
+    out["black_hole_distance"] = distance
+    out["black_hole_influence_score"] = influence_score
+    out["event_horizon_threshold"] = horizon
+    out["black_hole_status"] = np.select(
+        [out["black_hole_core"], pull >= horizon, pull >= influence_zone],
+        ["BLACK_HOLE_CORE", "EVENT_HORIZON_ZONE", "INFLUENCE_ZONE"],
+        default="OUTSIDE_INFLUENCE"
+    )
+    return out.sort_values(["black_hole_core", "black_hole_influence_score"],
+                           ascending=[False, False]).reset_index(drop=True), core_numbers, horizon
+
+
+def black_hole_backtest(df, test_draws=150, half_life=80, core_count=3):
+    """Walk-forward test: top six non-core satellites by black-hole pull vs random six."""
+    total = len(df)
+    start = max(100, total - int(test_draws))
+    if start >= total:
+        return pd.DataFrame(), {}
+    rows = []
+    for t in range(start, total):
+        history = df.loc[:t-1, "numbers"].tolist()
+        model, core_numbers, horizon = black_hole_snapshot(history, half_life, core_count)
+        satellites = model[~model["black_hole_core"]].sort_values(
+            ["black_hole_influence_score", "black_hole_pull"], ascending=False
+        )
+        chosen = set(satellites.head(6)["number"].astype(int))
+        rng = np.random.default_rng(6459000 + t)
+        random_pick = set(rng.choice(satellites["number"].to_numpy(), size=6, replace=False).astype(int))
+        actual = set(int(n) for n in df.iloc[t]["numbers"])
+        rows.append({
+            "origin_date": str(df.iloc[t-1]["date"]),
+            "target_date": str(df.iloc[t]["date"]),
+            "black_hole_core": " ".join(f"{n:02d}" for n in sorted(core_numbers)),
+            "black_hole_pick": " ".join(f"{n:02d}" for n in sorted(chosen)),
+            "black_hole_hits": len(chosen & actual),
+            "random_pick": " ".join(f"{n:02d}" for n in sorted(random_pick)),
+            "random_hits": len(random_pick & actual),
+            "event_horizon_threshold": horizon,
+        })
+    result = pd.DataFrame(rows)
+    diff = result["black_hole_hits"] - result["random_hits"]
+    summary = {
+        "test_draws": int(len(result)),
+        "black_hole_mean_hits": float(result["black_hole_hits"].mean()),
+        "random_mean_hits": float(result["random_hits"].mean()),
+        "random_theoretical_mean_hits": 0.8,
+        "mean_hit_difference": float(diff.mean()),
+        "positive_difference_rate": float((diff > 0).mean()),
+        "black_hole_3plus_rate": float((result["black_hole_hits"] >= 3).mean()),
+        "black_hole_exact_6_rate": float((result["black_hole_hits"] == 6).mean()),
+    }
+    return result, summary
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--url", default=URL)
