@@ -54,7 +54,7 @@ def read_learning_log():
 
 def write_learning_log(rows):
     tmp = LEARNING_LOG.with_suffix(".tmp")
-    tmp.write_text("".join(json.dumps(x, ensure_ascii=False) + "\\n" for x in rows), encoding="utf-8")
+    tmp.write_text("".join(json.dumps(x, ensure_ascii=False) + "\n" for x in rows), encoding="utf-8")
     tmp.replace(LEARNING_LOG)
 
 def update_learning_log(draws, universe, half_life):
