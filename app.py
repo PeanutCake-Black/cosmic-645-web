@@ -127,7 +127,7 @@ m2.metric("Kỳ mới nhất", latest_date or "Không rõ")
 m3.metric("Hành tinh", "6")
 m4.metric("Vệ tinh", "39")
 
-tab1, tab2, tab3, tab4 = st.tabs([
+tab1, tab2, tab3, tab4, tab5 = st.tabs([
     "🌌 Bản đồ vũ trụ", "🪐 Hình thành hành tinh", "📚 Lịch sử", "🧪 Kiểm định mô hình", "🧠 Tự học & tự đánh giá"
 ])
 
