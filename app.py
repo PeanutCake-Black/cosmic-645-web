@@ -151,6 +151,44 @@ with tab1:
                        "cosmic_current_universe.csv", "text/csv")
 
 with tab2:
+    st.subheader("🔭 Dự báo hình thành hành tinh — kỳ quay kế tiếp")
+    st.caption("Bảng này chọn 6 vệ tinh có điểm PTP cao nhất tại thời điểm hiện tại làm nhóm ứng viên theo dõi cho kỳ kế tiếp. Đây không phải khẳng định 6 số đó chắc chắn xuất hiện; kết quả thực tế vẫn có thể là bất kỳ 6 số nào trong 45 số.")
+    next_candidates = satellites.sort_values(
+        ["ptp_score", "mass_score", "number"], ascending=[False, False, True]
+    ).head(6).copy()
+    next_cols = st.columns(6)
+    for i, (_, row) in enumerate(next_candidates.iterrows()):
+        next_cols[i].metric(
+            f"Ứng viên {i+1}",
+            f"{int(row['number']):02d}",
+            f"PTP {float(row['ptp_score']):.3f}"
+        )
+    next_display = next_candidates[[
+        "number", "ptp_rank", "ptp_score", "ptp_momentum_component",
+        "ptp_frequency_component", "ptp_cycle_component",
+        "ptp_gravity_component", "ptp_acceleration_component",
+        "planetary_status", "rebirth_status"
+    ]].rename(columns={
+        "number": "Số ứng viên", "ptp_rank": "Hạng dự báo",
+        "ptp_score": "Điểm PTP", "ptp_momentum_component": "Động lượng",
+        "ptp_frequency_component": "Tần suất", "ptp_cycle_component": "Chu kỳ vắng mặt",
+        "ptp_gravity_component": "Lực hút liên kết",
+        "ptp_acceleration_component": "Gia tốc",
+        "planetary_status": "Trạng thái hiện tại",
+        "rebirth_status": "Khả năng tái sinh"
+    })
+    st.dataframe(next_display.style.format({
+        "Điểm PTP": "{:.3f}", "Động lượng": "{:.3f}",
+        "Tần suất": "{:.3f}", "Chu kỳ vắng mặt": "{:.3f}",
+        "Lực hút liên kết": "{:.3f}", "Gia tốc": "{:.3f}"
+    }), use_container_width=True, hide_index=True)
+    st.download_button(
+        "Tải 6 ứng viên kỳ kế tiếp (CSV)",
+        next_display.to_csv(index=False).encode("utf-8-sig"),
+        "cosmic_next_draw_planet_candidates.csv", "text/csv"
+    )
+
+    st.divider()
     st.subheader("Planet Transition Predictor — Radar vệ tinh")
     st.caption("6 hành tinh là kết quả kỳ gần nhất. 39 vệ tinh được xếp theo PTP Score gồm 5 tín hiệu: động lượng 25%, tần suất dài hạn 20%, chu kỳ vắng mặt 15%, liên kết đồng xuất hiện 20%, gia tốc động lượng 20%. Đây là điểm xếp hạng nghiên cứu, không phải xác suất trúng.")
     display = candidates[[
