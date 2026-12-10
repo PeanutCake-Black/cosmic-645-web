@@ -10,7 +10,7 @@ import streamlit as st
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
 from cosmic_645_v2 import (
-    URL, load_draws, planetary_universe, evaluate, formation_backtest, planet_transition_backtest, self_learning_backtest
+    URL, load_draws, planetary_universe, evaluate, formation_backtest, planet_transition_backtest, self_learning_backtest, orbit_trajectory, orbit_randomness_audit
 )
 
 st.set_page_config(
@@ -127,8 +127,8 @@ m2.metric("Kỳ mới nhất", latest_date or "Không rõ")
 m3.metric("Hành tinh", "6")
 m4.metric("Vệ tinh", "39")
 
-tab1, tab2, tab3, tab4, tab5 = st.tabs([
-    "🌌 Bản đồ vũ trụ", "🪐 Hình thành hành tinh", "📚 Lịch sử", "🧪 Kiểm định mô hình", "🧠 Tự học & tự đánh giá"
+tab1, tab2, tab3, tab4, tab5, tab6 = st.tabs([
+    "🌌 Bản đồ vũ trụ", "🪐 Hình thành hành tinh", "📚 Lịch sử", "🧪 Kiểm định mô hình", "🧠 Tự học & tự đánh giá", "🛰️ Quỹ đạo & động lực học"
 ])
 
 with tab1:
@@ -363,6 +363,114 @@ with tab5:
             )
     else:
         st.caption("Chưa chạy đánh giá trong phiên này.")
+
+
+
+with tab6:
+    st.subheader("🛰️ COSMIC ORBITAL DYNAMICS — Tái dựng quỹ đạo thống kê")
+    st.markdown(
+        "Mỗi điểm trên quỹ đạo là trạng thái thống kê của một con số tại một thời điểm lịch sử. "
+        "Trục X là động lượng gần đây; trục Y là tần suất dài hạn. Màu sắc thể hiện lực liên kết "
+        "đồng xuất hiện; đường nối các điểm cho thấy hành trình qua thời gian."
+    )
+    st.warning(
+        "Đây là quỹ đạo trong không gian trạng thái dữ liệu, không phải quỹ đạo vật lý. "
+        "Ta chỉ công nhận cấu trúc thời gian nếu nó vượt qua kiểm định so với mô hình ngẫu nhiên."
+    )
+    oc1, oc2 = st.columns([1, 2])
+    with oc1:
+        orbit_number = st.selectbox("Chọn thiên thể", list(range(1, 46)), index=0, format_func=lambda n: f"{n:02d}")
+        orbit_points = st.slider("Số điểm lịch sử hiển thị", 50, min(500, max(50, len(draws)-40)), min(200, max(50, len(draws)-40)), 25)
+    with oc2:
+        st.caption("Mỗi điểm chỉ sử dụng dữ liệu đã có trước thời điểm được tái dựng; không dùng kết quả tương lai.")
+    try:
+        trajectory = orbit_trajectory(draws, orbit_number, half_life, orbit_points)
+        fig_orbit = go.Figure()
+        fig_orbit.add_trace(go.Scatter(
+            x=trajectory["x_orbit"], y=trajectory["y_orbit"],
+            mode="lines+markers",
+            line=dict(width=1.5, color="rgba(100,180,255,.65)"),
+            marker=dict(
+                size=8, color=trajectory["gravity_state"],
+                colorscale="Viridis", showscale=True,
+                colorbar=dict(title="Liên kết")
+            ),
+            customdata=trajectory[[
+                "date", "acceleration_state", "draws_since_seen", "mass_state"
+            ]].to_numpy(),
+            hovertemplate=(
+                "Ngày: %{customdata[0]}<br>Động lượng: %{x:.3f}"
+                "<br>Tần suất: %{y:.3f}<br>Gia tốc: %{customdata[1]:.3f}"
+                "<br>Kỳ vắng mặt: %{customdata[2]}"
+                "<br>Khối lượng: %{customdata[3]:.3f}<extra></extra>"
+            ),
+            name=f"Quỹ đạo số {orbit_number:02d}"
+        ))
+        if not trajectory.empty:
+            last = trajectory.iloc[-1]
+            fig_orbit.add_trace(go.Scatter(
+                x=[last["x_orbit"]], y=[last["y_orbit"]],
+                mode="markers+text", text=[f"SỐ {orbit_number:02d}"],
+                textposition="top center",
+                marker=dict(size=15, symbol="star", color="#F5B942"),
+                name="Trạng thái hiện tại"
+            ))
+        fig_orbit.update_layout(
+            height=560, template="plotly_dark",
+            xaxis_title="Động lượng gần đây (chuẩn hóa)",
+            yaxis_title="Tần suất dài hạn (chuẩn hóa)",
+            paper_bgcolor="rgba(0,0,0,0)",
+            plot_bgcolor="rgba(0,0,0,0)",
+            margin=dict(l=20, r=20, t=25, b=20),
+        )
+        st.plotly_chart(fig_orbit, use_container_width=True)
+        st.dataframe(trajectory.tail(20).sort_values("origin_index", ascending=False),
+                     use_container_width=True, hide_index=True)
+        st.download_button(
+            "Tải quỹ đạo số đang chọn (CSV)",
+            trajectory.to_csv(index=False).encode("utf-8-sig"),
+            f"cosmic_orbit_{orbit_number:02d}.csv", "text/csv"
+        )
+    except Exception as exc:
+        st.error(f"Không dựng được quỹ đạo: {exc}")
+
+    st.divider()
+    st.subheader("🔬 Kiểm định xem quỹ đạo thời gian có thực sự khác ngẫu nhiên?")
+    st.write(
+        "So sánh mức trùng lặp giữa các kỳ cách nhau 1–5 bước với phân phối thu được "
+        "khi hoán vị thứ tự nguyên vẹn của các kỳ quay. Cách này giữ nguyên sáu số trong "
+        "từng kỳ và tần suất từng số, nhưng phá vỡ thứ tự thời gian."
+    )
+    audit_n = st.slider("Số kỳ gần nhất đưa vào kiểm định", 100, min(1000, max(100, len(draws))), min(300, max(100, len(draws))), 50, key="orbit_audit_n")
+    audit_perm = st.select_slider("Số lần hoán vị", options=[99, 199, 399, 799], value=399)
+    if st.button("▶ Kiểm định quỹ đạo thời gian", type="primary"):
+        try:
+            with st.spinner("Đang so sánh dữ liệu thật với các chuỗi hoán vị..."):
+                audit_table, audit_summary = orbit_randomness_audit(
+                    draws, int(audit_n), int(audit_perm), max_lag=5
+                )
+            st.session_state["orbit_audit_result"] = (audit_table, audit_summary)
+        except Exception as exc:
+            st.error(f"Không thể kiểm định: {exc}")
+    if "orbit_audit_result" in st.session_state:
+        audit_table, audit_summary = st.session_state["orbit_audit_result"]
+        st.metric("Permutation p-value", f'{audit_summary["permutation_p_value"]:.4f}')
+        st.dataframe(audit_table.style.format({
+            "observed_mean_overlap": "{:.3f}",
+            "random_theoretical_overlap": "{:.3f}",
+            "difference_from_random": "{:+.3f}",
+        }), use_container_width=True, hide_index=True)
+        st.write(audit_summary["interpretation"])
+        st.caption(
+            "p-value nhỏ không chứng minh có quy luật dự báo; đó chỉ là tín hiệu cần xác minh "
+            "trên giai đoạn độc lập và kiểm tra chất lượng dữ liệu. p-value lớn cũng không chứng minh "
+            "tuyệt đối tính ngẫu nhiên."
+        )
+        st.download_button(
+            "Tải bảng kiểm định quỹ đạo (CSV)",
+            audit_table.to_csv(index=False).encode("utf-8-sig"),
+            "cosmic_orbit_randomness_audit.csv", "text/csv"
+        )
 
 
 st.divider()
