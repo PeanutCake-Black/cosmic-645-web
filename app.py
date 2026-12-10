@@ -1,5 +1,7 @@
 import math
 import sys
+import json
+from datetime import datetime, timezone
 from pathlib import Path
 
 import numpy as np
@@ -8,6 +10,7 @@ import plotly.graph_objects as go
 import streamlit as st
 
 ROOT = Path(__file__).resolve().parent
+LEARNING_LOG = ROOT / "cosmic_learning_log.jsonl"
 sys.path.insert(0, str(ROOT))
 from cosmic_645_v2 import (
     URL, load_draws, planetary_universe, evaluate, formation_backtest, planet_transition_backtest, self_learning_backtest, orbit_trajectory, orbit_randomness_audit, black_hole_snapshot, black_hole_backtest
@@ -31,6 +34,49 @@ st.markdown("""
 @st.cache_data(ttl=86400, show_spinner=False)
 def get_data(source_url):
     return load_draws(source_url)
+
+import json
+from datetime import datetime, timezone
+
+LEARNING_LOG = ROOT / "cosmic_learning_log.jsonl"
+
+def read_learning_log():
+    if not LEARNING_LOG.exists(): return []
+    out = []
+    try:
+        for line in LEARNING_LOG.read_text(encoding="utf-8").splitlines():
+            try:
+                row = json.loads(line)
+                if isinstance(row, dict) and row.get("record_id"): out.append(row)
+            except json.JSONDecodeError: pass
+    except OSError: pass
+    return out
+
+def write_learning_log(rows):
+    tmp = LEARNING_LOG.with_suffix(".tmp")
+    tmp.write_text("".join(json.dumps(x, ensure_ascii=False) + "\\n" for x in rows), encoding="utf-8")
+    tmp.replace(LEARNING_LOG)
+
+def update_learning_log(draws, universe, half_life):
+    rows = read_learning_log()
+    by_id = {str(x.get("source_draw_id")): x for x in rows}
+    ids = draws["id"].astype(str).tolist()
+    for i in range(len(ids) - 1):
+        old = by_id.get(ids[i])
+        if old and old.get("hits_top6") is None:
+            actual = [int(n) for n in draws.iloc[i + 1]["numbers"]]
+            old["actual_draw_id"] = ids[i + 1]
+            old["actual_date"] = str(draws.iloc[i + 1]["date"])
+            old["actual_numbers"] = actual
+            old["hits_top6"] = len(set(old.get("predicted_top6", [])).intersection(actual))
+    source_id = str(draws.iloc[-1]["id"])
+    rid = f"{source_id}|half-life={int(half_life)}"
+    if not any(x.get("record_id") == rid for x in rows):
+        sat = universe[universe["rank"] > 6].sort_values(["ptp_score", "rebirth_score", "mass_score", "number"], ascending=[False, False, False, True])
+        cols = ["number", "ptp_rank", "ptp_score", "rebirth_score", "ptp_momentum_component", "ptp_frequency_component", "ptp_cycle_component", "ptp_gravity_component", "ptp_acceleration_component", "ptp_black_hole_component", "draws_since_seen", "mass_score", "gravity_centrality"]
+        rows.append({"record_id": rid, "created_at_utc": datetime.now(timezone.utc).isoformat(), "source_draw_id": source_id, "source_date": str(draws.iloc[-1]["date"]), "half_life": int(half_life), "predicted_top6": [int(n) for n in sat.head(6)["number"]], "ranked_satellites": sat[cols].replace({np.nan: None}).to_dict("records"), "actual_draw_id": None, "actual_numbers": None, "hits_top6": None})
+    write_learning_log(rows)
+    return rows
 
 def orbit_figure(universe):
     df = universe.copy()
@@ -109,6 +155,7 @@ try:
         draws = get_data(source_url)
         history = draws["numbers"].tolist()
         universe = planetary_universe(history, half_life)
+        learning_records = update_learning_log(draws, universe, half_life)
 except Exception as exc:
     st.error("Không tải được dữ liệu. Hãy kiểm tra kết nối Internet hoặc đường dẫn nguồn.")
     st.code(str(exc))
@@ -127,8 +174,8 @@ m2.metric("Kỳ mới nhất", latest_date or "Không rõ")
 m3.metric("Hành tinh", "6")
 m4.metric("Vệ tinh", "39")
 
-tab1, tab2, tab3, tab4, tab5, tab6, tab7 = st.tabs([
-    "🌌 Bản đồ vũ trụ", "🪐 Hình thành hành tinh", "📚 Lịch sử", "🧪 Kiểm định mô hình", "🧠 Tự học & tự đánh giá", "🛰️ Quỹ đạo & động lực học", "🕳️ Hố đen & vùng ảnh hưởng"
+tab1, tab2, tab3, tab4, tab5, tab6, tab7, tab8 = st.tabs([
+    "🌌 Bản đồ vũ trụ", "🪐 Hình thành hành tinh", "📚 Lịch sử", "🧪 Kiểm định mô hình", "🧠 Tự học & tự đánh giá", "🛰️ Quỹ đạo & động lực học", "🕳️ Hố đen & vùng ảnh hưởng", "🧠 Nhật ký học tập"
 ])
 
 with tab1:
@@ -585,3 +632,37 @@ with tab7:
 
 st.divider()
 st.caption("COSMIC 6/45: 6 hành tinh là kết quả kỳ gần nhất; 39 vệ tinh được xếp hạng nghiên cứu bằng thống kê. Nếu kỳ quay công bằng và độc lập, lịch sử không làm thay đổi xác suất toán học của mỗi bộ số.")
+
+
+with tab8:
+    st.subheader("🧠 COSMIC LEARNING LOG — Bộ nhớ học tập dài hạn")
+    st.write("Mỗi kỳ nguồn chỉ tạo một bản ghi cho mỗi half-life. Khi có kỳ kế tiếp, hệ thống đối chiếu 6 vệ tinh xếp hạng cao nhất với kết quả thực tế. Nhật ký lưu trạng thái của cả 39 vệ tinh tại thời điểm dự báo.")
+    done = [r for r in learning_records if r.get("hits_top6") is not None]
+    waiting = [r for r in learning_records if r.get("hits_top6") is None]
+    c1, c2, c3 = st.columns(3)
+    c1.metric("Tổng bản ghi", len(learning_records))
+    c2.metric("Đã đối chiếu", len(done))
+    c3.metric("Chờ kỳ tiếp theo", len(waiting))
+    if done:
+        st.metric("Trùng trung bình của nhóm 6 xếp hạng cao", f"{np.mean([r['hits_top6'] for r in done]):.3f}", help="So sánh với mức ngẫu nhiên lý thuyết 0,8; đây chưa phải bằng chứng dự báo.")
+        table = pd.DataFrame([{"Ngày dự báo":r.get("source_date"), "Mã kỳ nguồn":r.get("source_draw_id"), "Half-life":r.get("half_life"), "6 số xếp hạng cao":", ".join(f"{int(n):02d}" for n in r.get("predicted_top6",[])), "Ngày đối chiếu":r.get("actual_date"), "Kết quả thực tế":", ".join(f"{int(n):02d}" for n in r.get("actual_numbers",[])), "Số trùng":r.get("hits_top6")} for r in done])
+        st.dataframe(table.sort_values("Ngày dự báo", ascending=False), use_container_width=True, hide_index=True)
+    else: st.info("Chưa có dự báo nào được đối chiếu với kỳ kế tiếp.")
+    if waiting:
+        st.markdown("**Dự báo đang chờ kết quả**")
+        st.dataframe(pd.DataFrame([{"Mã kỳ nguồn":r.get("source_draw_id"), "Ngày nguồn":r.get("source_date"), "6 số xếp hạng cao":", ".join(f"{int(n):02d}" for n in r.get("predicted_top6",[]))} for r in waiting]), use_container_width=True, hide_index=True)
+    payload = "\n".join(json.dumps(r, ensure_ascii=False) for r in learning_records)
+    st.download_button("Tải sao lưu nhật ký JSONL", payload.encode("utf-8"), "cosmic_learning_log.jsonl", "application/jsonl")
+    uploaded = st.file_uploader("Khôi phục / hợp nhất nhật ký JSONL", type=["jsonl"])
+    if uploaded is not None and st.button("Hợp nhất bản sao lưu"):
+        restored = []
+        for line in uploaded.getvalue().decode("utf-8-sig").splitlines():
+            try:
+                item = json.loads(line)
+                if isinstance(item, dict) and item.get("record_id"): restored.append(item)
+            except json.JSONDecodeError: pass
+        merged = {r["record_id"]:r for r in learning_records}
+        for item in restored: merged.setdefault(item["record_id"], item)
+        write_learning_log(list(merged.values()))
+        st.success("Đã hợp nhất nhật ký. Tải lại trang để xem dữ liệu.")
+    st.warning("Nhật ký đang lưu trên ổ đĩa môi trường Streamlit; dữ liệu có thể mất khi môi trường triển khai được thay mới. Hãy tải JSONL sao lưu định kỳ. Mô hình chưa tự đổi trọng số; mọi điều chỉnh phải qua kiểm định ngoài mẫu.")
