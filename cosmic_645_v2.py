@@ -572,8 +572,11 @@ def adaptive_next_draw_backtest(df, test_draws=100, half_life=80,
         # scales over time do not dominate the learned coefficients.
         features = []
         for name in feature_names:
-            values = pd.to_numeric(snap[name], errors="coerce").fillna(0).to_numpy(dtype=float)
-            if name not in ("is_current_planet",):
+            if name == "is_current_planet":
+                values = (snap["planetary_status"].astype(str) == "PLANET").to_numpy(dtype=float)
+            else:
+                values = pd.to_numeric(snap[name], errors="coerce").fillna(0).to_numpy(dtype=float)
+            if name != "is_current_planet":
                 values = zscore(values)
             features.append(values)
         X = np.column_stack(features)
