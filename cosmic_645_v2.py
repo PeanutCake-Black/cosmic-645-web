@@ -530,6 +530,117 @@ def orbit_randomness_audit(df, test_draws=300, permutations=399, max_lag=5):
 
 
 
+
+def adaptive_next_draw_backtest(df, test_draws=100, half_life=80,
+                                train_window=200, ridge_alpha=30.0):
+    """
+    Expanding walk-forward next-draw model.
+    Learns feature weights only from earlier origins and predicts all 45 numbers,
+    including the six numbers in the latest draw (which may repeat).
+    At each origin, the target is the immediately following actual draw.
+    A fixed PTP all-45 ranking is retained as a comparator.
+    """
+    total = len(df)
+    test_draws = int(test_draws)
+    train_window = int(train_window)
+    test_start = max(100, total - test_draws)
+    min_train = 60
+    train_start = max(40, test_start - train_window)
+    if test_start - train_start < min_train:
+        raise ValueError(
+            f"Cần tối thiểu {min_train} kỳ huấn luyện trước giai đoạn kiểm định; "
+            "hãy dùng dữ liệu dài hơn hoặc giảm số kỳ kiểm định."
+        )
+
+    feature_names = [
+        "ptp_momentum_component",
+        "ptp_frequency_component",
+        "ptp_cycle_component",
+        "ptp_gravity_component",
+        "ptp_acceleration_component",
+        "ptp_black_hole_component",
+        "rank_gain",
+        "is_current_planet",
+        "planet_age",
+    ]
+    snapshots = {}
+    labels = {}
+    for t in range(train_start, total):
+        history = df.loc[:t-1, "numbers"].tolist()
+        snap = planetary_universe(history, half_life).sort_values("number").reset_index(drop=True)
+        # Normalize every continuous feature within each origin so changing
+        # scales over time do not dominate the learned coefficients.
+        features = []
+        for name in feature_names:
+            values = pd.to_numeric(snap[name], errors="coerce").fillna(0).to_numpy(dtype=float)
+            if name not in ("is_current_planet",):
+                values = zscore(values)
+            features.append(values)
+        X = np.column_stack(features)
+        snapshots[t] = X
+        actual = set(int(n) for n in df.iloc[t]["numbers"])
+        labels[t] = np.array([int(n in actual) for n in snap["number"].astype(int)], dtype=float)
+
+    rows = []
+    coef_rows = []
+    for t in range(test_start, total):
+        prior_origins = [u for u in snapshots if u < t]
+        prior_origins = prior_origins[-train_window:]
+        X_train = np.vstack([snapshots[u] for u in prior_origins])
+        y_train = np.concatenate([labels[u] for u in prior_origins])
+        # Intercept is not penalized; ridge stabilizes coefficients under
+        # correlated signals and avoids fitting an unrestricted model.
+        X_design = np.column_stack([np.ones(len(X_train)), X_train])
+        penalty = np.eye(X_design.shape[1]) * float(ridge_alpha)
+        penalty[0, 0] = 0.0
+        beta = np.linalg.solve(X_design.T @ X_design + penalty,
+                                X_design.T @ y_train)
+
+        X_test = snapshots[t]
+        scores = beta[0] + X_test @ beta[1:]
+        learned_pick = set((np.argsort(scores)[-6:] + 1).astype(int).tolist())
+        ptp_values = X_test[:, :6] @ np.array([0.22, 0.17, 0.13, 0.18, 0.15, 0.15])
+        ptp_pick = set((np.argsort(ptp_values)[-6:] + 1).astype(int).tolist())
+        actual = set(int(n) for n in df.iloc[t]["numbers"])
+        random_rng = np.random.default_rng(6457000 + t)
+        random_pick = set(random_rng.choice(np.arange(1, 46), size=6, replace=False).astype(int).tolist())
+        rows.append({
+            "target_date": str(df.iloc[t]["date"]),
+            "target_draw_id": str(df.iloc[t]["id"]),
+            "adaptive_pick": " ".join(f"{n:02d}" for n in sorted(learned_pick)),
+            "adaptive_hits": len(learned_pick & actual),
+            "ptp_all45_pick": " ".join(f"{n:02d}" for n in sorted(ptp_pick)),
+            "ptp_all45_hits": len(ptp_pick & actual),
+            "random_pick": " ".join(f"{n:02d}" for n in sorted(random_pick)),
+            "random_hits": len(random_pick & actual),
+            "training_origins": len(prior_origins),
+        })
+        coef_rows.append({"target_date": str(df.iloc[t]["date"]), **{
+            name: float(value) for name, value in zip(feature_names, beta[1:])
+        }})
+
+    result = pd.DataFrame(rows)
+    if result.empty:
+        return result, pd.DataFrame(), {}
+    summary = {
+        "test_origins": int(len(result)),
+        "first_target_date": str(result.iloc[0]["target_date"]),
+        "last_target_date": str(result.iloc[-1]["target_date"]),
+        "training_window_max": int(train_window),
+        "minimum_training_origins": int(min_train),
+        "ridge_alpha": float(ridge_alpha),
+        "adaptive_mean_hits": float(result["adaptive_hits"].mean()),
+        "ptp_all45_mean_hits": float(result["ptp_all45_hits"].mean()),
+        "random_mean_hits": float(result["random_hits"].mean()),
+        "random_theoretical_mean_hits": 0.8,
+        "adaptive_3plus_rate": float((result["adaptive_hits"] >= 3).mean()),
+        "adaptive_exact6_rate": float((result["adaptive_hits"] == 6).mean()),
+        "adaptive_win_rate_vs_ptp": float((result["adaptive_hits"] > result["ptp_all45_hits"]).mean()),
+        "warning": "Trọng số chỉ học từ các kỳ trước mỗi dự báo. Kết quả vẫn cần xác nhận ở một giai đoạn tương lai chưa dùng để chọn mô hình; không có bảo đảm dự báo trúng."
+    }
+    return result, pd.DataFrame(coef_rows), summary
+
+
 def signal_predictive_audit(df, test_draws=200, half_life=80):
     """
     Walk-forward audit of each COSMIC signal against the next actual draw.
