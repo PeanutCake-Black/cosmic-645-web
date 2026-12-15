@@ -194,7 +194,7 @@ def universe_snapshot(history, half_life=80):
 def planet_transition_predictor(history, half_life=80, lookback=30):
     """
     Planet Transition Predictor (PTP).
-    Rank the 39 satellites using five descriptive signals.
+    Rank all 45 numbers using six descriptive signals; the six latest-draw planets remain the official planets.
     Scores are research rankings, not calibrated draw probabilities.
     """
     if len(history) < 2:
@@ -229,7 +229,7 @@ def planet_transition_predictor(history, half_life=80, lookback=30):
         lambda n: last_seen[int(n)] if last_seen[int(n)] is not None else len(history)
     ).astype(int)
 
-    # Five transparent components, standardized across all 45 numbers.
+    # Six transparent components, standardized across all 45 numbers.
     current["ptp_momentum_component"] = zscore(current["momentum"])
     current["ptp_frequency_component"] = zscore(current["frequency"])
     current["ptp_cycle_component"] = zscore(np.log1p(current["draws_since_seen"]))
@@ -270,7 +270,7 @@ def planet_transition_predictor(history, half_life=80, lookback=30):
 
 
 def formation_forecast(history, half_life=80, lookback=30):
-    """Backward-compatible name for the five-factor PTP ranking."""
+    """Backward-compatible name for the six-factor PTP ranking."""
     return planet_transition_predictor(history, half_life, lookback)
 
 
@@ -625,6 +625,23 @@ def adaptive_next_draw_backtest(df, test_draws=100, half_life=80,
     result = pd.DataFrame(rows)
     if result.empty:
         return result, pd.DataFrame(), {}
+    diff_ptp = (result["adaptive_hits"] - result["ptp_all45_hits"]).to_numpy(dtype=float)
+    diff_random = (result["adaptive_hits"] - result["random_hits"]).to_numpy(dtype=float)
+    rng_ci = np.random.default_rng(645812)
+    def block_bootstrap_ci(values, block_len=5, reps=1000):
+        values = np.asarray(values, dtype=float)
+        n = len(values)
+        if n < 2:
+            return [float("nan"), float("nan")]
+        block_len = min(int(block_len), n)
+        estimates = np.empty(reps, dtype=float)
+        for b in range(reps):
+            sampled = []
+            while len(sampled) < n:
+                start_idx = int(rng_ci.integers(0, n))
+                sampled.extend(values[(start_idx + j) % n] for j in range(block_len))
+            estimates[b] = float(np.mean(sampled[:n]))
+        return [float(np.quantile(estimates, 0.025)), float(np.quantile(estimates, 0.975))]
     summary = {
         "test_origins": int(len(result)),
         "first_target_date": str(result.iloc[0]["target_date"]),
@@ -636,10 +653,14 @@ def adaptive_next_draw_backtest(df, test_draws=100, half_life=80,
         "ptp_all45_mean_hits": float(result["ptp_all45_hits"].mean()),
         "random_mean_hits": float(result["random_hits"].mean()),
         "random_theoretical_mean_hits": 0.8,
+        "adaptive_minus_ptp_mean": float(np.mean(diff_ptp)),
+        "adaptive_minus_ptp_block_bootstrap_ci95": block_bootstrap_ci(diff_ptp),
+        "adaptive_minus_random_mean": float(np.mean(diff_random)),
+        "adaptive_minus_random_block_bootstrap_ci95": block_bootstrap_ci(diff_random),
         "adaptive_3plus_rate": float((result["adaptive_hits"] >= 3).mean()),
         "adaptive_exact6_rate": float((result["adaptive_hits"] == 6).mean()),
         "adaptive_win_rate_vs_ptp": float((result["adaptive_hits"] > result["ptp_all45_hits"]).mean()),
-        "warning": "Trọng số chỉ học từ các kỳ trước mỗi dự báo. Kết quả vẫn cần xác nhận ở một giai đoạn tương lai chưa dùng để chọn mô hình; không có bảo đảm dự báo trúng."
+        "warning": "Trọng số chỉ học từ các kỳ trước mỗi dự báo. Khoảng tin cậy bootstrap theo khối là ước lượng mô tả; kết quả vẫn cần xác nhận ở một giai đoạn tương lai chưa dùng để chọn mô hình. Không có bảo đảm dự báo trúng."
     }
     return result, pd.DataFrame(coef_rows), summary
 
