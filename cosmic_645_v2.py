@@ -555,7 +555,6 @@ def signal_predictive_audit(df, test_draws=200, half_life=80):
         "mass_score": "Khối lượng thống kê",
         "gravity_centrality": "Trung tâm liên kết",
     }
-    outcomes = {key: [] for key in feature_labels}
     hits = {key: [] for key in feature_labels}
     rows = []
     pooled_scores = {key: [] for key in feature_labels}
@@ -570,8 +569,6 @@ def signal_predictive_audit(df, test_draws=200, half_life=80):
             pooled_scores[key].extend(pd.to_numeric(snap[key], errors="coerce").fillna(0).astype(float).tolist())
         satellites = snap[snap["rank"] > 6].copy()
         for key in feature_labels:
-            values = pd.to_numeric(snap[key], errors="coerce").fillna(0).to_numpy(dtype=float)
-            outcomes[key].extend(target.tolist())
             sat_values = pd.to_numeric(satellites[key], errors="coerce").fillna(0)
             chosen = set(satellites.assign(_v=sat_values).sort_values(
                 ["_v", "number"], ascending=[False, True]
