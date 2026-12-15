@@ -529,6 +529,112 @@ def orbit_randomness_audit(df, test_draws=300, permutations=399, max_lag=5):
 
 
 
+
+def signal_predictive_audit(df, test_draws=200, half_life=80):
+    """
+    Walk-forward audit of each COSMIC signal against the next actual draw.
+    At every origin, all features are computed from history strictly before
+    the target draw. For each feature, rank the 39 satellites and select its
+    top six; also calculate pooled number-level AUC over all 45 numbers.
+    This is an evaluation, not a probability forecast.
+    """
+    total = len(df)
+    test_draws = int(test_draws)
+    start = max(100, total - test_draws)
+    if start >= total:
+        raise ValueError("Cần tối thiểu 101 kỳ dữ liệu để kiểm định walk-forward.")
+    feature_labels = {
+        "ptp_score": "PTP tổng hợp",
+        "ptp_momentum_component": "Động lượng",
+        "ptp_frequency_component": "Tần suất dài hạn",
+        "ptp_cycle_component": "Chu kỳ vắng mặt",
+        "ptp_gravity_component": "Liên kết đồng xuất hiện",
+        "ptp_acceleration_component": "Gia tốc",
+        "ptp_black_hole_component": "Ảnh hưởng hố đen",
+        "rebirth_score": "Tái sinh",
+        "mass_score": "Khối lượng thống kê",
+        "gravity_centrality": "Trung tâm liên kết",
+    }
+    outcomes = {key: [] for key in feature_labels}
+    hits = {key: [] for key in feature_labels}
+    rows = []
+    for t in range(start, total):
+        history = df.loc[:t-1, "numbers"].tolist()
+        actual = set(int(n) for n in df.iloc[t]["numbers"])
+        snap = planetary_universe(history, half_life)
+        target = snap["number"].astype(int).map(lambda n: int(n in actual)).to_numpy()
+        satellites = snap[snap["rank"] > 6].copy()
+        for key in feature_labels:
+            values = pd.to_numeric(snap[key], errors="coerce").fillna(0).to_numpy(dtype=float)
+            outcomes[key].extend(target.tolist())
+            sat_values = pd.to_numeric(satellites[key], errors="coerce").fillna(0)
+            chosen = set(satellites.assign(_v=sat_values).sort_values(
+                ["_v", "number"], ascending=[False, True]
+            ).head(6)["number"].astype(int))
+            h = len(chosen & actual)
+            hits[key].append(h)
+            if key == "ptp_score":
+                rows.append({
+                    "target_date": str(df.iloc[t]["date"]),
+                    "target_draw_id": str(df.iloc[t]["id"]),
+                    "ptp_top6_satellites": " ".join(f"{n:02d}" for n in sorted(chosen)),
+                    "actual_numbers": " ".join(f"{n:02d}" for n in sorted(actual)),
+                    "ptp_hits": h,
+                })
+
+    def auc_binary(scores, labels):
+        scores = np.asarray(scores, dtype=float)
+        labels = np.asarray(labels, dtype=int)
+        pos, neg = scores[labels == 1], scores[labels == 0]
+        if len(pos) == 0 or len(neg) == 0:
+            return float("nan")
+        # Pairwise Mann-Whitney AUC with half credit for ties.
+        return float((np.sum(pos[:, None] > neg[None, :]) +
+                      0.5 * np.sum(pos[:, None] == neg[None, :])) /
+                     (len(pos) * len(neg)))
+
+    # Reconstruct scores in a second compact pass for pooled AUC, retaining
+    # only feature vectors and labels rather than assuming scores are comparable
+    # across historical origins.
+    pooled_scores = {key: [] for key in feature_labels}
+    pooled_labels = []
+    for t in range(start, total):
+        history = df.loc[:t-1, "numbers"].tolist()
+        actual = set(int(n) for n in df.iloc[t]["numbers"])
+        snap = planetary_universe(history, half_life)
+        pooled_labels.extend([int(int(n) in actual) for n in snap["number"]])
+        for key in feature_labels:
+            pooled_scores[key].extend(
+                pd.to_numeric(snap[key], errors="coerce").fillna(0).astype(float).tolist()
+            )
+
+    summary_rows = []
+    for key, label in feature_labels.items():
+        auc = auc_binary(pooled_scores[key], pooled_labels)
+        mean_hits = float(np.mean(hits[key]))
+        summary_rows.append({
+            "signal": label,
+            "mean_hits_top6_satellites": mean_hits,
+            "difference_vs_random_0_8": mean_hits - 0.8,
+            "pooled_auc": auc,
+            "origins_tested": len(hits[key]),
+        })
+    summary = pd.DataFrame(summary_rows).sort_values(
+        ["mean_hits_top6_satellites", "pooled_auc"], ascending=False
+    ).reset_index(drop=True)
+    per_draw = pd.DataFrame(rows)
+    meta = {
+        "origins_tested": int(total - start),
+        "first_target_date": str(df.iloc[start]["date"]),
+        "last_target_date": str(df.iloc[-1]["date"]),
+        "random_expected_hits_top6": 0.8,
+        "number_level_auc_chance": 0.5,
+        "method": "Walk-forward; tại mỗi kỳ chỉ dùng lịch sử trước kỳ mục tiêu. Top 6 được chọn trong 39 vệ tinh.",
+        "warning": "AUC gộp và số trùng trung bình là chỉ số mô tả ngoài mẫu; cần kiểm định lặp lại ở giai đoạn độc lập và hiệu chỉnh khi so sánh nhiều tín hiệu."
+    }
+    return summary, per_draw, meta
+
+
 def individual_cycle_audit(df, test_draws=500, permutations=999, max_lag=20):
     """
     Family-wise audit for apparent cycles in each number's binary appearance
