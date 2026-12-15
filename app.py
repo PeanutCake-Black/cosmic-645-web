@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parent
 LEARNING_LOG = ROOT / "cosmic_learning_log.jsonl"
 sys.path.insert(0, str(ROOT))
 from cosmic_645_v2 import (
-    URL, load_draws, planetary_universe, evaluate, formation_backtest, planet_transition_backtest, self_learning_backtest, orbit_trajectory, orbit_randomness_audit, individual_cycle_audit, black_hole_snapshot, black_hole_backtest
+    URL, load_draws, planetary_universe, evaluate, formation_backtest, planet_transition_backtest, self_learning_backtest, orbit_trajectory, orbit_randomness_audit, individual_cycle_audit, signal_predictive_audit, black_hole_snapshot, black_hole_backtest
 )
 
 st.set_page_config(
@@ -894,4 +894,59 @@ with tab9:
             "text/csv"
         )
 
-
+    st.divider()
+    st.markdown("#### 5. Kiểm chứng tín hiệu bằng dự báo kỳ kế tiếp")
+    st.write(
+        "Đây là phép thử trực tiếp: tại từng mốc lịch sử, COSMIC chỉ được xem các kỳ đã xảy ra, "
+        "xếp hạng 39 vệ tinh theo từng tín hiệu riêng, chọn 6 số đứng đầu rồi so với kỳ quay kế tiếp. "
+        "Đồng thời tính AUC trên cả 45 số để xem tín hiệu có phân biệt số xuất hiện và không xuất hiện tốt hơn mức ngẫu nhiên hay không."
+    )
+    signal_n = st.slider(
+        "Số kỳ dự báo đem kiểm chứng", 50,
+        min(300, max(50, len(draws)-101)),
+        min(150, max(50, len(draws)-101)), 25,
+        key="signal_audit_n"
+    )
+    if st.button("▶ Chạy kiểm chứng độ chính xác các tín hiệu", type="primary"):
+        try:
+            with st.spinner("Đang tái dựng từng thời điểm và đối chiếu kỳ quay kế tiếp..."):
+                signal_summary, signal_draws, signal_meta = signal_predictive_audit(
+                    draws, int(signal_n), half_life
+                )
+            st.session_state["signal_predictive_result"] = (
+                signal_summary, signal_draws, signal_meta
+            )
+        except Exception as exc:
+            st.error(f"Không thể chạy kiểm chứng tín hiệu: {exc}")
+    if "signal_predictive_result" in st.session_state:
+        signal_summary, signal_draws, signal_meta = st.session_state["signal_predictive_result"]
+        m1, m2, m3 = st.columns(3)
+        m1.metric("Số kỳ kiểm chứng", signal_meta["origins_tested"])
+        m2.metric("Chuẩn ngẫu nhiên — số trùng TB", "0,8")
+        m3.metric("AUC ngẫu nhiên", "0,500")
+        st.dataframe(signal_summary.style.format({
+            "mean_hits_top6_satellites": "{:.3f}",
+            "difference_vs_random_0_8": "{:+.3f}",
+            "pooled_auc": "{:.4f}"
+        }), use_container_width=True, hide_index=True)
+        st.caption(
+            "Cách đọc: số trùng trung bình cao hơn 0,8 là dấu hiệu cần kiểm tra thêm; "
+            "AUC cao hơn 0,5 cho thấy khả năng phân biệt trong mẫu kiểm chứng. "
+            "Chưa thể kết luận mô hình có lợi thế nếu chưa lặp lại trên giai đoạn độc lập, "
+            "xử lý phụ thuộc giữa các kỳ và hiệu chỉnh việc thử nhiều tín hiệu."
+        )
+        st.write(signal_meta["method"])
+        st.warning(signal_meta["warning"])
+        st.dataframe(signal_draws.tail(50), use_container_width=True, hide_index=True)
+        st.download_button(
+            "Tải kết quả dự báo từng kỳ (CSV)",
+            signal_draws.to_csv(index=False).encode("utf-8-sig"),
+            "cosmic_signal_walk_forward_predictions.csv",
+            "text/csv"
+        )
+        st.download_button(
+            "Tải bảng so sánh tín hiệu (CSV)",
+            signal_summary.to_csv(index=False).encode("utf-8-sig"),
+            "cosmic_signal_predictive_audit.csv",
+            "text/csv"
+        )
