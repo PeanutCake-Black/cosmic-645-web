@@ -528,6 +528,89 @@ def orbit_randomness_audit(df, test_draws=300, permutations=399, max_lag=5):
 
 
 
+
+def individual_cycle_audit(df, test_draws=500, permutations=999, max_lag=20):
+    """
+    Family-wise audit for apparent cycles in each number's binary appearance
+    series. Permuting whole draw order preserves each six-number draw and each
+    number's total count while destroying chronology. The max-statistic across
+    all 45 numbers and tested lags controls family-wise false positives.
+    This tests serial structure in appearances, not predictive skill.
+    """
+    test_draws = min(int(test_draws), len(df))
+    max_lag = int(max_lag)
+    permutations = int(permutations)
+    if test_draws <= max_lag + 10:
+        raise ValueError("Cần nhiều hơn số kỳ kiểm định cộng khoảng trễ ít nhất 10 kỳ.")
+    if permutations < 99:
+        raise ValueError("Cần ít nhất 99 lần hoán vị.")
+
+    selected = df.tail(test_draws)
+    matrix = np.zeros((len(selected), N_NUMBERS), dtype=np.int8)
+    for i, numbers in enumerate(selected["numbers"].tolist()):
+        matrix[i, np.asarray(numbers, dtype=int) - 1] = 1
+
+    def correlations(x):
+        result = np.zeros((N_NUMBERS, max_lag), dtype=float)
+        for lag in range(1, max_lag + 1):
+            left = x[:-lag].astype(float)
+            right = x[lag:].astype(float)
+            left_sd = left.std(axis=0)
+            right_sd = right.std(axis=0)
+            numerator = ((left - left.mean(axis=0)) *
+                         (right - right.mean(axis=0))).mean(axis=0)
+            denom = left_sd * right_sd
+            result[:, lag - 1] = np.divide(
+                numerator, denom, out=np.zeros(N_NUMBERS), where=denom > 1e-12
+            )
+        return result
+
+    observed_corr = correlations(matrix)
+    observed_abs = np.abs(observed_corr)
+    observed_max = observed_abs.max(axis=1)
+    observed_lag = observed_abs.argmax(axis=1) + 1
+    rng = np.random.default_rng(645451)
+    null_max = np.empty(permutations, dtype=float)
+    null_by_number = np.empty((permutations, N_NUMBERS), dtype=float)
+    for b in range(permutations):
+        shuffled = matrix[rng.permutation(len(matrix)), :]
+        null_abs = np.abs(correlations(shuffled))
+        null_by_number[b, :] = null_abs.max(axis=1)
+        null_max[b] = null_abs.max()
+
+    # Family-wise adjusted p-values: compare each number to the maximum
+    # statistic across all 45 numbers and all tested lags under the null.
+    adjusted_p = (1 + np.sum(null_max[:, None] >= observed_max[None, :], axis=0)) / (permutations + 1)
+    global_observed = float(observed_max.max())
+    global_p = float((1 + np.sum(null_max >= global_observed)) / (permutations + 1))
+    counts = matrix.sum(axis=0)
+    table = pd.DataFrame({
+        "number": np.arange(1, N_NUMBERS + 1),
+        "appearances": counts.astype(int),
+        "max_abs_autocorrelation": observed_max,
+        "lag_at_max": observed_lag.astype(int),
+        "autocorrelation_at_max": observed_corr[
+            np.arange(N_NUMBERS), observed_lag - 1
+        ],
+        "familywise_adjusted_p": adjusted_p,
+    }).sort_values(["familywise_adjusted_p", "max_abs_autocorrelation"],
+                   ascending=[True, False]).reset_index(drop=True)
+    return table, {
+        "draws_tested": int(test_draws),
+        "permutations": int(permutations),
+        "max_lag_tested": int(max_lag),
+        "global_max_abs_autocorrelation": global_observed,
+        "global_familywise_p_value": global_p,
+        "numbers_below_0_05_after_familywise_correction": int((adjusted_p < 0.05).sum()),
+        "null_method": "Hoán vị nguyên kỳ quay; giữ nguyên bộ 6 số mỗi kỳ và tần suất biên của 45 số.",
+        "interpretation": (
+            "Có dấu hiệu phụ thuộc thời gian cần được xác minh trên giai đoạn độc lập; "
+            "chưa phải bằng chứng về khả năng dự báo."
+            if global_p < 0.05 else
+            "Chưa thấy bằng chứng về tự tương quan chuỗi xuất hiện sau hiệu chỉnh 45 số và nhiều độ trễ."
+        )
+    }
+
 def black_hole_snapshot(history, half_life=80, core_count=3):
     """
     Exploratory statistical black-hole analogue.
