@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parent
 LEARNING_LOG = ROOT / "cosmic_learning_log.jsonl"
 sys.path.insert(0, str(ROOT))
 from cosmic_645_v2 import (
-    URL, load_draws, planetary_universe, evaluate, formation_backtest, planet_transition_backtest, self_learning_backtest, orbit_trajectory, orbit_randomness_audit, individual_cycle_audit, signal_predictive_audit, black_hole_snapshot, black_hole_backtest
+    URL, load_draws, planetary_universe, evaluate, formation_backtest, planet_transition_backtest, self_learning_backtest, orbit_trajectory, orbit_randomness_audit, individual_cycle_audit, signal_predictive_audit, adaptive_next_draw_backtest, black_hole_snapshot, black_hole_backtest
 )
 
 st.set_page_config(
@@ -948,5 +948,59 @@ with tab9:
             "Tải bảng so sánh tín hiệu (CSV)",
             signal_summary.to_csv(index=False).encode("utf-8-sig"),
             "cosmic_signal_predictive_audit.csv",
+            "text/csv"
+        )
+
+    st.divider()
+    st.markdown("#### 6. Dự báo thích nghi — học trọng số từ các kỳ trước")
+    st.write(
+        "Khác với PTP cố định, mô hình này tự ước lượng trọng số từ các lần dự báo lịch sử đã có kết quả. "
+        "Ở mỗi mốc, mô hình chỉ được học từ những kỳ đứng trước mốc đó rồi xếp hạng toàn bộ 45 số, "
+        "bao gồm cả 6 hành tinh hiện tại vì chúng vẫn có thể xuất hiện lại ở kỳ kế tiếp. "
+        "So sánh trực tiếp với PTP cố định trên cả 45 số và chuẩn ngẫu nhiên."
+    )
+    adaptive_n = st.slider(
+        "Số kỳ cuối dùng để đánh giá dự báo thích nghi", 50,
+        min(200, max(50, len(draws)-101)),
+        min(100, max(50, len(draws)-101)), 10,
+        key="adaptive_audit_n"
+    )
+    if st.button("▶ Huấn luyện quá khứ và kiểm chứng dự báo thích nghi", type="primary"):
+        try:
+            with st.spinner("Đang dựng lịch sử tín hiệu, học trọng số theo thời gian và kiểm chứng..."):
+                adaptive_draws, adaptive_weights, adaptive_meta = adaptive_next_draw_backtest(
+                    draws, int(adaptive_n), half_life, train_window=200, ridge_alpha=30.0
+                )
+            st.session_state["adaptive_next_draw_result"] = (
+                adaptive_draws, adaptive_weights, adaptive_meta
+            )
+        except Exception as exc:
+            st.error(f"Không thể chạy dự báo thích nghi: {exc}")
+    if "adaptive_next_draw_result" in st.session_state:
+        adaptive_draws, adaptive_weights, adaptive_meta = st.session_state["adaptive_next_draw_result"]
+        x1, x2, x3, x4 = st.columns(4)
+        x1.metric("Số kỳ kiểm chứng", adaptive_meta["test_origins"])
+        x2.metric("Mô hình thích nghi", f'{adaptive_meta["adaptive_mean_hits"]:.3f}')
+        x3.metric("PTP cố định toàn bộ 45 số", f'{adaptive_meta["ptp_all45_mean_hits"]:.3f}')
+        x4.metric("Chuẩn ngẫu nhiên", "0,800")
+        st.dataframe(adaptive_draws.tail(50), use_container_width=True, hide_index=True)
+        st.markdown("**Trọng số học được theo từng kỳ kiểm chứng**")
+        st.dataframe(adaptive_weights.tail(30), use_container_width=True, hide_index=True)
+        st.warning(adaptive_meta["warning"])
+        st.caption(
+            "Đây là mô hình thử nghiệm có học trọng số cuốn chiếu, không phải lời hứa tăng xác suất trúng. "
+            "Nếu kết quả không vượt PTP và chuẩn ngẫu nhiên ổn định, phải loại bỏ hoặc thiết kế lại mô hình; "
+            "không được điều chỉnh ngược trên chính tập kiểm chứng."
+        )
+        st.download_button(
+            "Tải kết quả dự báo thích nghi (CSV)",
+            adaptive_draws.to_csv(index=False).encode("utf-8-sig"),
+            "cosmic_adaptive_walk_forward.csv",
+            "text/csv"
+        )
+        st.download_button(
+            "Tải trọng số học được (CSV)",
+            adaptive_weights.to_csv(index=False).encode("utf-8-sig"),
+            "cosmic_adaptive_weights.csv",
             "text/csv"
         )
