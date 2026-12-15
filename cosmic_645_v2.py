@@ -558,11 +558,16 @@ def signal_predictive_audit(df, test_draws=200, half_life=80):
     outcomes = {key: [] for key in feature_labels}
     hits = {key: [] for key in feature_labels}
     rows = []
+    pooled_scores = {key: [] for key in feature_labels}
+    pooled_labels = []
     for t in range(start, total):
         history = df.loc[:t-1, "numbers"].tolist()
         actual = set(int(n) for n in df.iloc[t]["numbers"])
         snap = planetary_universe(history, half_life)
         target = snap["number"].astype(int).map(lambda n: int(n in actual)).to_numpy()
+        pooled_labels.extend(target.tolist())
+        for key in feature_labels:
+            pooled_scores[key].extend(pd.to_numeric(snap[key], errors="coerce").fillna(0).astype(float).tolist())
         satellites = snap[snap["rank"] > 6].copy()
         for key in feature_labels:
             values = pd.to_numeric(snap[key], errors="coerce").fillna(0).to_numpy(dtype=float)
@@ -592,21 +597,6 @@ def signal_predictive_audit(df, test_draws=200, half_life=80):
         return float((np.sum(pos[:, None] > neg[None, :]) +
                       0.5 * np.sum(pos[:, None] == neg[None, :])) /
                      (len(pos) * len(neg)))
-
-    # Reconstruct scores in a second compact pass for pooled AUC, retaining
-    # only feature vectors and labels rather than assuming scores are comparable
-    # across historical origins.
-    pooled_scores = {key: [] for key in feature_labels}
-    pooled_labels = []
-    for t in range(start, total):
-        history = df.loc[:t-1, "numbers"].tolist()
-        actual = set(int(n) for n in df.iloc[t]["numbers"])
-        snap = planetary_universe(history, half_life)
-        pooled_labels.extend([int(int(n) in actual) for n in snap["number"]])
-        for key in feature_labels:
-            pooled_scores[key].extend(
-                pd.to_numeric(snap[key], errors="coerce").fillna(0).astype(float).tolist()
-            )
 
     summary_rows = []
     for key, label in feature_labels.items():
