@@ -983,6 +983,19 @@ with tab9:
         x2.metric("Mô hình thích nghi", f'{adaptive_meta["adaptive_mean_hits"]:.3f}')
         x3.metric("PTP cố định toàn bộ 45 số", f'{adaptive_meta["ptp_all45_mean_hits"]:.3f}')
         x4.metric("Chuẩn ngẫu nhiên", "0,800")
+        d1, d2 = st.columns(2)
+        ci_ptp = adaptive_meta["adaptive_minus_ptp_block_bootstrap_ci95"]
+        ci_random = adaptive_meta["adaptive_minus_random_block_bootstrap_ci95"]
+        d1.metric(
+            "Chênh lệch so với PTP cố định",
+            f'{adaptive_meta["adaptive_minus_ptp_mean"]:+.3f}',
+            help=f'Khoảng tin cậy bootstrap theo khối 95%: [{ci_ptp[0]:+.3f}; {ci_ptp[1]:+.3f}]'
+        )
+        d2.metric(
+            "Chênh lệch so với ngẫu nhiên",
+            f'{adaptive_meta["adaptive_minus_random_mean"]:+.3f}',
+            help=f'Khoảng tin cậy bootstrap theo khối 95%: [{ci_random[0]:+.3f}; {ci_random[1]:+.3f}]'
+        )
         st.dataframe(adaptive_draws.tail(50), use_container_width=True, hide_index=True)
         st.markdown("**Trọng số học được theo từng kỳ kiểm chứng**")
         st.dataframe(adaptive_weights.tail(30), use_container_width=True, hide_index=True)
