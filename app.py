@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parent
 LEARNING_LOG = ROOT / "cosmic_learning_log.jsonl"
 sys.path.insert(0, str(ROOT))
 from cosmic_645_v2 import (
-    URL, load_draws, planetary_universe, evaluate, formation_backtest, planet_transition_backtest, self_learning_backtest, orbit_trajectory, orbit_randomness_audit, black_hole_snapshot, black_hole_backtest
+    URL, load_draws, planetary_universe, evaluate, formation_backtest, planet_transition_backtest, self_learning_backtest, orbit_trajectory, orbit_randomness_audit, individual_cycle_audit, black_hole_snapshot, black_hole_backtest
 )
 
 st.set_page_config(
@@ -830,4 +830,68 @@ with tab9:
         "Lịch sử xếp hạng chỉ gồm các dự báo đã được ghi vào Learning Log; "
         "không tự tái tạo dữ liệu dự báo cũ nếu trước đây chưa lưu snapshot."
     )
+
+    st.divider()
+    st.markdown("#### 4. Kiểm định chu kỳ xuất hiện của cả 45 số")
+    st.write(
+        "Ta kiểm tra chuỗi có/không xuất hiện của từng số ở các độ trễ 1 đến 20 kỳ. "
+        "Mỗi lần hoán vị đảo thứ tự nguyên vẹn các kỳ quay, vì vậy giữ nguyên sáu số "
+        "trong từng kỳ và tổng số lần xuất hiện của từng số. Kiểm định dùng thống kê "
+        "cực đại trên cả 45 số và mọi độ trễ để hạn chế báo động giả do thử nhiều lần."
+    )
+    ca, cb, cc = st.columns(3)
+    with ca:
+        cycle_n = st.slider(
+            "Số kỳ đưa vào kiểm định chu kỳ", 100,
+            min(1500, max(100, len(draws))), min(500, max(100, len(draws))),
+            50, key="individual_cycle_n"
+        )
+    with cb:
+        cycle_lag = st.select_slider(
+            "Độ trễ tối đa", options=[5, 10, 15, 20, 30], value=20,
+            key="individual_cycle_lag"
+        )
+    with cc:
+        cycle_perm = st.select_slider(
+            "Số lần hoán vị", options=[199, 499, 999, 1999],
+            value=999, key="individual_cycle_perm"
+        )
+    if st.button("▶ Kiểm định chu kỳ cho 45 số", type="primary"):
+        try:
+            with st.spinner("Đang hoán vị chuỗi kỳ quay và kiểm tra 45 chuỗi xuất hiện..."):
+                cycle_table, cycle_summary = individual_cycle_audit(
+                    draws, int(cycle_n), int(cycle_perm), int(cycle_lag)
+                )
+            st.session_state["individual_cycle_result"] = (cycle_table, cycle_summary)
+        except Exception as exc:
+            st.error(f"Không thể kiểm định chu kỳ: {exc}")
+    if "individual_cycle_result" in st.session_state:
+        cycle_table, cycle_summary = st.session_state["individual_cycle_result"]
+        st.metric(
+            "p-value toàn cục đã hiệu chỉnh",
+            f'{cycle_summary["global_familywise_p_value"]:.4f}'
+        )
+        st.metric(
+            "Số có tín hiệu sau hiệu chỉnh",
+            cycle_summary["numbers_below_0_05_after_familywise_correction"]
+        )
+        st.write(cycle_summary["interpretation"])
+        st.dataframe(cycle_table.style.format({
+            "max_abs_autocorrelation": "{:.3f}",
+            "autocorrelation_at_max": "{:+.3f}",
+            "familywise_adjusted_p": "{:.4f}"
+        }), use_container_width=True, hide_index=True)
+        st.caption(
+            "p-value nhỏ chỉ cho biết chuỗi xuất hiện lệch khỏi giả thuyết hoán vị "
+            "ở các độ trễ đã thử. Nó không chứng minh chu kỳ ổn định, không chứng minh "
+            "nguyên nhân và không chứng minh dự báo được kỳ tiếp theo. Cần lặp lại trên "
+            "giai đoạn dữ liệu mới chưa dùng để phát hiện tín hiệu."
+        )
+        st.download_button(
+            "Tải kết quả kiểm định chu kỳ (CSV)",
+            cycle_table.to_csv(index=False).encode("utf-8-sig"),
+            "cosmic_individual_cycle_audit.csv",
+            "text/csv"
+        )
+
 
