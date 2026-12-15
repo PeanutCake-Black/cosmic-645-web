@@ -177,8 +177,8 @@ m2.metric("Kỳ mới nhất", latest_date or "Không rõ")
 m3.metric("Hành tinh", "6")
 m4.metric("Vệ tinh", "39")
 
-tab1, tab2, tab3, tab4, tab5, tab6, tab7, tab8 = st.tabs([
-    "🌌 Bản đồ vũ trụ", "🪐 Hình thành hành tinh", "📚 Lịch sử", "🧪 Kiểm định mô hình", "🧠 Tự học & tự đánh giá", "🛰️ Quỹ đạo & động lực học", "🕳️ Hố đen & vùng ảnh hưởng", "🧠 Nhật ký học tập"
+tab1, tab2, tab3, tab4, tab5, tab6, tab7, tab8, tab9 = st.tabs([
+    "🌌 Bản đồ vũ trụ", "🪐 Hình thành hành tinh", "📚 Lịch sử", "🧪 Kiểm định mô hình", "🧠 Tự học & tự đánh giá", "🛰️ Quỹ đạo & động lực học", "🕳️ Hố đen & vùng ảnh hưởng", "🧠 Nhật ký học tập", "🔬 Hồ sơ 45 con số"
 ])
 
 with tab1:
@@ -673,3 +673,161 @@ with tab8:
         write_learning_log(list(merged.values()))
         st.success("Đã hợp nhất nhật ký. Tải lại trang để xem dữ liệu.")
     st.warning("Nhật ký đang lưu trên ổ đĩa môi trường Streamlit; dữ liệu có thể mất khi môi trường triển khai được thay mới. Hãy tải JSONL sao lưu định kỳ. Mô hình chưa tự đổi trọng số; mọi điều chỉnh phải qua kiểm định ngoài mẫu.")
+
+with tab9:
+    st.subheader("🔬 HỒ SƠ RIÊNG CỦA 45 CON SỐ")
+    st.write(
+        "Mỗi con số có một hồ sơ riêng: lịch sử xuất hiện, trạng thái động lượng, "
+        "tần suất, liên kết đồng xuất hiện, gia tốc và các lần được COSMIC xếp hạng. "
+        "Hồ sơ không bị xóa khi số đó rời nhóm 6 hành tinh."
+    )
+    selected_number = st.selectbox(
+        "Chọn số cần nghiên cứu",
+        list(range(1, 46)),
+        index=0,
+        format_func=lambda n: f"Số {n:02d}",
+        key="individual_number_profile"
+    )
+    current = universe.loc[universe["number"] == selected_number].iloc[0]
+    p1, p2, p3, p4, p5 = st.columns(5)
+    p1.metric("Trạng thái", str(current["planetary_status"]))
+    p2.metric("Hạng hiện tại", int(current["rank"]))
+    p3.metric("Điểm PTP", f'{float(current["ptp_score"]):.3f}')
+    p4.metric("Kỳ từ lần xuất hiện", int(current["draws_since_seen"]))
+    p5.metric("Điểm tái sinh", f'{float(current["rebirth_score"]):.3f}')
+    
+    st.markdown("#### 1. Dấu vết xuất hiện trong lịch sử")
+    occurrence_rows = []
+    for idx, draw in draws.iterrows():
+        if selected_number in set(int(n) for n in draw["numbers"]):
+            occurrence_rows.append({
+                "Kỳ": str(draw["id"]),
+                "Ngày": str(draw["date"]),
+                "Bộ số": " · ".join(f"{int(n):02d}" for n in draw["numbers"])
+            })
+    occurrence_table = pd.DataFrame(occurrence_rows)
+    o1, o2, o3 = st.columns(3)
+    o1.metric("Tổng số lần xuất hiện", len(occurrence_table))
+    o2.metric("Tỷ lệ xuất hiện/kỳ", f'{len(occurrence_table) / len(draws):.1%}')
+    o3.metric("Số kỳ chưa xuất hiện", int(current["draws_since_seen"]))
+    if not occurrence_table.empty:
+        st.dataframe(occurrence_table.tail(20).sort_values("Ngày", ascending=False),
+                     use_container_width=True, hide_index=True)
+    else:
+        st.info("Chưa tìm thấy lần xuất hiện nào trong dữ liệu hiện có.")
+
+    st.markdown("#### 2. Quỹ đạo trạng thái thống kê")
+    try:
+        profile_trajectory = orbit_trajectory(draws, selected_number, half_life, 250)
+        profile_fig = go.Figure()
+        profile_fig.add_trace(go.Scatter(
+            x=profile_trajectory["x_orbit"],
+            y=profile_trajectory["y_orbit"],
+            mode="lines+markers",
+            marker=dict(
+                size=7, color=profile_trajectory["gravity_state"],
+                colorscale="Viridis", showscale=True,
+                colorbar=dict(title="Liên kết")
+            ),
+            customdata=profile_trajectory[[
+                "date", "acceleration_state", "draws_since_seen", "mass_state"
+            ]].to_numpy(),
+            hovertemplate=(
+                "Ngày: %{customdata[0]}<br>Động lượng: %{x:.3f}"
+                "<br>Tần suất: %{y:.3f}<br>Gia tốc: %{customdata[1]:.3f}"
+                "<br>Kỳ vắng mặt: %{customdata[2]}"
+                "<br>Khối lượng: %{customdata[3]:.3f}<extra></extra>"
+            ),
+            name=f"Số {selected_number:02d}"
+        ))
+        profile_fig.update_layout(
+            height=470, template="plotly_dark",
+            xaxis_title="Động lượng gần đây",
+            yaxis_title="Tần suất dài hạn",
+            paper_bgcolor="rgba(0,0,0,0)",
+            plot_bgcolor="rgba(0,0,0,0)",
+            margin=dict(l=20, r=20, t=20, b=20)
+        )
+        st.plotly_chart(profile_fig, use_container_width=True)
+        st.dataframe(profile_trajectory.tail(15).sort_values(
+            "origin_index", ascending=False
+        ), use_container_width=True, hide_index=True)
+    except Exception as exc:
+        st.error(f"Không dựng được quỹ đạo cho số {selected_number:02d}: {exc}")
+
+    st.markdown("#### 3. Lịch sử xếp hạng trong các dự báo đã lưu")
+    profile_forecasts = []
+    profile_evaluations = {
+        r.get("forecast_record_id"): r for r in learning_records
+        if r.get("record_type") == "evaluation"
+    }
+    for event in learning_records:
+        if event.get("record_type", "forecast") != "forecast":
+            continue
+        number_rows = event.get("ranked_universe", [])
+        match = next((x for x in number_rows
+                      if int(x.get("number", 0)) == int(selected_number)), None)
+        if match is None:
+            continue
+        outcome = profile_evaluations.get(
+            event.get("forecast_record_id", event.get("record_id")), {}
+        )
+        actual = outcome.get("actual_numbers", [])
+        profile_forecasts.append({
+            "Ngày dự báo": event.get("source_date"),
+            "Kỳ nguồn": event.get("source_draw_id"),
+            "Half-life": event.get("half_life"),
+            "Hạng PTP": match.get("ptp_rank"),
+            "Điểm PTP": match.get("ptp_score"),
+            "Điểm tái sinh": match.get("rebirth_score"),
+            "Trạng thái lúc dự báo": match.get("planetary_status", match.get("status")),
+            "Có xuất hiện kỳ kế": (
+                "Có" if int(selected_number) in [int(n) for n in actual]
+                else ("Không" if outcome else "Chờ kết quả")
+            ),
+            "Kỳ kết quả": outcome.get("actual_draw_id")
+        })
+    if profile_forecasts:
+        profile_df = pd.DataFrame(profile_forecasts).sort_values(
+            "Ngày dự báo", ascending=True
+        )
+        st.dataframe(profile_df.sort_values("Ngày dự báo", ascending=False),
+                     use_container_width=True, hide_index=True)
+        chart_df = profile_df.dropna(subset=["Hạng PTP"]).copy()
+        if not chart_df.empty:
+            rank_fig = go.Figure()
+            rank_fig.add_trace(go.Scatter(
+                x=chart_df["Ngày dự báo"], y=chart_df["Hạng PTP"],
+                mode="lines+markers", name="Hạng PTP",
+                customdata=chart_df[["Điểm PTP", "Có xuất hiện kỳ kế"]].to_numpy(),
+                hovertemplate=(
+                    "Ngày: %{x}<br>Hạng PTP: %{y}"
+                    "<br>Điểm: %{customdata[0]:.3f}"
+                    "<br>Kết quả kỳ sau: %{customdata[1]}<extra></extra>"
+                )
+            ))
+            rank_fig.update_layout(
+                height=350, template="plotly_dark",
+                yaxis_title="Hạng PTP (hạng 1 là cao nhất)",
+                yaxis_autorange="reversed",
+                paper_bgcolor="rgba(0,0,0,0)",
+                plot_bgcolor="rgba(0,0,0,0)"
+            )
+            st.plotly_chart(rank_fig, use_container_width=True)
+        st.download_button(
+            f"Tải hồ sơ số {selected_number:02d} (CSV)",
+            profile_df.to_csv(index=False).encode("utf-8-sig"),
+            f"cosmic_number_profile_{selected_number:02d}.csv",
+            "text/csv"
+        )
+    else:
+        st.info(
+            "Chưa có bản ghi dự báo đủ chi tiết cho số này. "
+            "Hồ sơ xuất hiện và quỹ đạo hiện tại vẫn được hiển thị ở trên."
+        )
+    st.caption(
+        "Lưu ý: hạng/điểm PTP là chỉ số xếp hạng nghiên cứu, không phải xác suất. "
+        "Lịch sử xếp hạng chỉ gồm các dự báo đã được ghi vào Learning Log; "
+        "không tự tái tạo dữ liệu dự báo cũ nếu trước đây chưa lưu snapshot."
+    )
+
