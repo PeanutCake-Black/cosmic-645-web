@@ -12,9 +12,48 @@ import streamlit as st
 ROOT = Path(__file__).resolve().parent
 LEARNING_LOG = ROOT / "cosmic_learning_log.jsonl"
 sys.path.insert(0, str(ROOT))
-from cosmic_645_v2 import (
-    URL, load_draws, planetary_universe, evaluate, formation_backtest, planet_transition_backtest, self_learning_backtest, orbit_trajectory, orbit_randomness_audit, individual_cycle_audit, signal_predictive_audit, adaptive_next_draw_backtest, black_hole_snapshot, black_hole_backtest
+
+# Load the engine explicitly from this app's directory. This avoids accidentally
+# importing a different module with the same name from the Python path.
+import importlib.util
+ENGINE_PATH = ROOT / "cosmic_645_v2.py"
+if not ENGINE_PATH.is_file():
+    st.error(f"Không tìm thấy tệp bộ máy COSMIC: {ENGINE_PATH}")
+    st.stop()
+
+_ENGINE_SPEC = importlib.util.spec_from_file_location("cosmic_645_v2", ENGINE_PATH)
+if _ENGINE_SPEC is None or _ENGINE_SPEC.loader is None:
+    st.error(f"Không thể khởi tạo bộ nạp mô-đun: {ENGINE_PATH}")
+    st.stop()
+
+cosmic_engine = importlib.util.module_from_spec(_ENGINE_SPEC)
+sys.modules["cosmic_645_v2"] = cosmic_engine
+try:
+    _ENGINE_SPEC.loader.exec_module(cosmic_engine)
+except Exception as exc:
+    st.error(f"Lỗi khi nạp cosmic_645_v2.py: {type(exc).__name__}: {exc}")
+    st.exception(exc)
+    st.stop()
+
+# Resolve the public engine API explicitly so a missing function is reported
+# as a clear app-side diagnostic rather than a generic ImportError.
+_ENGINE_EXPORTS = (
+    "URL", "load_draws", "planetary_universe", "evaluate", "formation_backtest",
+    "planet_transition_backtest", "self_learning_backtest", "orbit_trajectory",
+    "orbit_randomness_audit", "individual_cycle_audit", "signal_predictive_audit",
+    "adaptive_next_draw_backtest", "black_hole_snapshot", "black_hole_backtest",
 )
+_missing_exports = [name for name in _ENGINE_EXPORTS if not hasattr(cosmic_engine, name)]
+if _missing_exports:
+    st.error("Bộ máy COSMIC thiếu thành phần: " + ", ".join(_missing_exports))
+    st.stop()
+
+(
+    URL, load_draws, planetary_universe, evaluate, formation_backtest,
+    planet_transition_backtest, self_learning_backtest, orbit_trajectory,
+    orbit_randomness_audit, individual_cycle_audit, signal_predictive_audit,
+    adaptive_next_draw_backtest, black_hole_snapshot, black_hole_backtest,
+) = (getattr(cosmic_engine, name) for name in _ENGINE_EXPORTS)
 
 st.set_page_config(
     page_title="COSMIC 6/45",
