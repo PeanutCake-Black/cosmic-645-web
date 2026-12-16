@@ -41,7 +41,7 @@ _ENGINE_EXPORTS = (
     "URL", "load_draws", "planetary_universe", "evaluate", "formation_backtest",
     "planet_transition_backtest", "self_learning_backtest", "orbit_trajectory",
     "orbit_randomness_audit", "individual_cycle_audit", "signal_predictive_audit",
-    "adaptive_next_draw_backtest", "black_hole_snapshot", "black_hole_backtest",
+    "adaptive_next_draw_backtest", "adaptive_next_draw_forecast", "black_hole_snapshot", "black_hole_backtest",
 )
 _missing_exports = [name for name in _ENGINE_EXPORTS if not hasattr(cosmic_engine, name)]
 if _missing_exports:
@@ -52,7 +52,7 @@ if _missing_exports:
     URL, load_draws, planetary_universe, evaluate, formation_backtest,
     planet_transition_backtest, self_learning_backtest, orbit_trajectory,
     orbit_randomness_audit, individual_cycle_audit, signal_predictive_audit,
-    adaptive_next_draw_backtest, black_hole_snapshot, black_hole_backtest,
+    adaptive_next_draw_backtest, adaptive_next_draw_forecast, black_hole_snapshot, black_hole_backtest,
 ) = (getattr(cosmic_engine, name) for name in _ENGINE_EXPORTS)
 
 st.set_page_config(
@@ -70,9 +70,18 @@ st.markdown("""
 </style>
 """, unsafe_allow_html=True)
 
-@st.cache_data(ttl=86400, show_spinner=False)
+@st.cache_data(ttl=300, show_spinner=False)
 def get_data(source_url):
     return load_draws(source_url)
+
+@st.cache_data(ttl=3600, show_spinner=False)
+def get_adaptive_forecast_cached(draw_records, half_life):
+    forecast_input = pd.DataFrame([
+        {"date": date, "id": draw_id, "numbers": list(numbers)}
+        for date, draw_id, numbers in draw_records
+    ])
+    return adaptive_next_draw_forecast(forecast_input, half_life=half_life, train_window=200, ridge_alpha=30.0)
+
 
 import json
 from datetime import datetime, timezone
@@ -247,6 +256,49 @@ with tab2:
     k1.metric("Ứng viên tín hiệu mạnh", len(candidates))
     k2.metric("Đang theo dõi", len(watchlist))
     k3.metric("Hành tinh chính thức", 6, help="Lấy từ 6 số của kỳ quay mới nhất.")
+    # Adaptive all-45 ranking, trained only on completed outcomes.
+    try:
+        draw_records = tuple(
+            (str(row["date"]), str(row["id"]), tuple(int(n) for n in row["numbers"]))
+            for _, row in draws.iterrows()
+        )
+        with st.spinner("Đang học trọng số từ các kỳ đã hoàn tất để xếp hạng kỳ tiếp theo..."):
+            adaptive_live, adaptive_live_weights, adaptive_live_meta = get_adaptive_forecast_cached(
+                draw_records, int(half_life)
+            )
+        st.markdown("#### Dự báo thích nghi cho kỳ kế tiếp — toàn bộ 45 số")
+        st.caption(
+            f"Học từ {adaptive_live_meta['training_origins']} kết quả kế tiếp đã hoàn tất; "
+            f"dữ liệu đầu vào mới nhất: kỳ {adaptive_live_meta['source_draw_id']} ({adaptive_live_meta['source_date']}). "
+            "Đây là thứ hạng nghiên cứu, không phải xác suất trúng."
+        )
+        top_live = adaptive_live.head(15).copy()
+        top_live["number"] = top_live["number"].map(lambda n: f"{int(n):02d}")
+        st.dataframe(top_live[[
+            "adaptive_rank", "number", "adaptive_score", "ptp_rank_all45",
+            "ptp_score_all45", "planetary_status", "rebirth_status",
+            "draws_since_seen", "mass_score", "gravity_centrality",
+            "forecast_group"
+        ]].rename(columns={
+            "adaptive_rank": "Hạng thích nghi", "number": "Số",
+            "adaptive_score": "Điểm thích nghi", "ptp_rank_all45": "Hạng PTP",
+            "ptp_score_all45": "Điểm PTP", "planetary_status": "Trạng thái",
+            "rebirth_status": "Tái sinh", "draws_since_seen": "Số kỳ vắng",
+            "mass_score": "Khối lượng", "gravity_centrality": "Liên kết",
+            "forecast_group": "Nhóm dự báo"
+        }), use_container_width=True, hide_index=True)
+        with st.expander("Xem trọng số mô hình thích nghi"):
+            st.json(adaptive_live_weights)
+        st.warning(adaptive_live_meta["warning"])
+        st.download_button(
+            "Tải bảng xếp hạng thích nghi toàn bộ 45 số (CSV)",
+            adaptive_live.to_csv(index=False).encode("utf-8-sig"),
+            "cosmic_adaptive_next_draw_ranking.csv",
+            "text/csv"
+        )
+    except Exception as exc:
+        st.error(f"Chưa thể tạo dự báo thích nghi cho kỳ kế tiếp: {exc}")
+
     if not candidates.empty:
         st.markdown("#### Nhóm có tín hiệu hình thành mạnh")
         strong = candidates[[
