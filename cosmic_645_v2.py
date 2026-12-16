@@ -665,6 +665,86 @@ def adaptive_next_draw_backtest(df, test_draws=100, half_life=80,
     return result, pd.DataFrame(coef_rows), summary
 
 
+
+def adaptive_next_draw_forecast(df, half_life=80, train_window=200, ridge_alpha=30.0):
+    """
+    Fit the adaptive ridge model on completed historical next-draw outcomes,
+    then rank all 45 numbers for the draw after the latest available result.
+    Scores are ranking scores, not calibrated probabilities.
+    """
+    total = len(df)
+    if total < 102:
+        raise ValueError("Cần ít nhất 102 kỳ dữ liệu để huấn luyện dự báo thích nghi.")
+
+    feature_names = [
+        "ptp_momentum_component", "ptp_frequency_component",
+        "ptp_cycle_component", "ptp_gravity_component",
+        "ptp_acceleration_component", "ptp_black_hole_component",
+        "rank_gain", "is_current_planet", "planet_age",
+    ]
+
+    def feature_matrix(history):
+        snap = planetary_universe(history, half_life).sort_values("number").reset_index(drop=True)
+        columns = []
+        for name in feature_names:
+            if name == "is_current_planet":
+                values = (snap["planetary_status"].astype(str) == "PLANET").to_numpy(dtype=float)
+            else:
+                values = pd.to_numeric(snap[name], errors="coerce").fillna(0).to_numpy(dtype=float)
+            if name != "is_current_planet":
+                values = zscore(values)
+            columns.append(values)
+        return snap, np.column_stack(columns)
+
+    # A training origin t has features from draws before t and label from draw t.
+    start = max(40, total - int(train_window) - 1)
+    train_X, train_y = [], []
+    for t in range(start, total):
+        snap, X = feature_matrix(df.loc[:t-1, "numbers"].tolist())
+        actual = set(int(n) for n in df.iloc[t]["numbers"])
+        y = np.array([int(n in actual) for n in snap["number"].astype(int)], dtype=float)
+        train_X.append(X)
+        train_y.append(y)
+
+    X_train = np.vstack(train_X)
+    y_train = np.concatenate(train_y)
+    X_design = np.column_stack([np.ones(len(X_train)), X_train])
+    penalty = np.eye(X_design.shape[1]) * float(ridge_alpha)
+    penalty[0, 0] = 0.0
+    beta = np.linalg.solve(X_design.T @ X_design + penalty, X_design.T @ y_train)
+
+    latest_snap, X_live = feature_matrix(df["numbers"].tolist())
+    latest_snap["adaptive_score"] = beta[0] + X_live @ beta[1:]
+    latest_snap["adaptive_rank"] = latest_snap["adaptive_score"].rank(
+        method="first", ascending=False
+    ).astype(int)
+    latest_snap["ptp_rank_all45"] = latest_snap["ptp_score"].rank(
+        method="first", ascending=False
+    ).astype(int)
+    latest_snap["ptp_score_all45"] = latest_snap["ptp_score"]
+    latest_snap["forecast_group"] = np.where(
+        latest_snap["adaptive_rank"] <= 6, "ADAPTIVE_TOP6",
+        np.where(latest_snap["adaptive_rank"] <= 15, "WATCHLIST", "OTHER")
+    )
+    latest_snap = latest_snap.sort_values(
+        ["adaptive_rank", "ptp_rank_all45", "number"]
+    ).reset_index(drop=True)
+    weights = {"intercept": float(beta[0]), **{
+        name: float(value) for name, value in zip(feature_names, beta[1:])
+    }}
+    meta = {
+        "training_origins": int(len(train_X)),
+        "first_training_target": str(df.iloc[start]["date"]),
+        "last_training_target": str(df.iloc[-1]["date"]),
+        "source_draw_id": str(df.iloc[-1]["id"]),
+        "source_date": str(df.iloc[-1]["date"]),
+        "next_draw_number": int(str(df.iloc[-1]["id"])) + 1 if str(df.iloc[-1]["id"]).isdigit() else None,
+        "ridge_alpha": float(ridge_alpha),
+        "warning": "Xếp hạng thử nghiệm học từ các kỳ đã hoàn tất. Điểm không phải xác suất trúng; xổ số công bằng và độc lập thì lịch sử không làm thay đổi xác suất cơ bản của mỗi số."
+    }
+    return latest_snap, weights, meta
+
+
 def signal_predictive_audit(df, test_draws=200, half_life=80):
     """
     Walk-forward audit of each COSMIC signal against the next actual draw.
