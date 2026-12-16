@@ -1,4 +1,5 @@
 name: COSMIC model execution
+# Run forecast and historical audit after every engine update.
 on:
   push:
     branches: [main]
