@@ -1,0 +1,52 @@
+name: COSMIC model execution
+on:
+  push:
+    branches: [main]
+    paths:
+      - "cosmic_645_v2.py"
+      - ".github/workflows/cosmic-run.yml"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  run-model:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install dependencies
+        run: python -m pip install --upgrade pip numpy pandas requests
+      - name: Execute COSMIC against current Vietlott history
+        run: |
+          python - <<'PY'
+          import json
+          import pandas as pd
+          from cosmic_645_v2 import load_draws, planetary_universe, adaptive_next_draw_forecast, adaptive_next_draw_backtest, evaluate
+          df = load_draws("https://raw.githubusercontent.com/vietvudanh/vietlott-data/main/data/power645.jsonl")
+          history = df["numbers"].tolist()
+          universe = planetary_universe(history, 80)
+          forecast, weights, meta = adaptive_next_draw_forecast(df, half_life=80, train_window=200, ridge_alpha=30.0)
+          backtest, _, audit = adaptive_next_draw_backtest(df, test_draws=50, half_life=80, train_window=200, ridge_alpha=30.0)
+          payload = {
+              "draw_count": int(len(df)),
+              "latest_draw": {"date": str(df.iloc[-1]["date"]), "id": str(df.iloc[-1]["id"]), "numbers": [int(x) for x in df.iloc[-1]["numbers"]]},
+              "active_planets": [int(x) for x in universe[universe["rank"] <= 6].sort_values("rank")["number"]],
+              "forecast_top15": forecast.head(15)[["number", "adaptive_rank", "adaptive_score", "ptp_rank_all45", "planetary_status", "rebirth_status", "forecast_group"]].to_dict("records"),
+              "adaptive_weights": weights,
+              "forecast_meta": meta,
+              "backtest_summary": audit,
+              "backtest_last_rows": backtest.tail(10).to_dict("records")
+          }
+          with open("cosmic_run_result.json", "w", encoding="utf-8") as f:
+              json.dump(payload, f, ensure_ascii=False, indent=2, default=str)
+          print(json.dumps(payload, ensure_ascii=False, indent=2, default=str))
+          PY
+      - name: Upload model results
+        uses: actions/upload-artifact@v4
+        with:
+          name: cosmic-model-results
+          path: cosmic_run_result.json
+          retention-days: 30
