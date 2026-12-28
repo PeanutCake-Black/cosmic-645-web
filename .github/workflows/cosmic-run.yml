@@ -1,6 +1,8 @@
 name: COSMIC model execution
-# Run forecast and historical audit after every engine update.
+# Daily check: evaluate the previous forecast when a new official draw appears.
 on:
+  schedule:
+    - cron: "30 16 * * *"
   push:
     branches: [main]
     paths:
@@ -8,46 +10,193 @@ on:
       - ".github/workflows/cosmic-run.yml"
   workflow_dispatch:
 permissions:
-  contents: read
+  contents: write
 jobs:
   run-model:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
       - name: Install dependencies
         run: python -m pip install --upgrade pip numpy pandas requests
-      - name: Execute COSMIC against current Vietlott history
+      - name: Execute forecast, evaluate prior forecasts, and append immutable ledger
         run: |
           python - <<'PY'
           import json
+          import math
+          import os
+          import subprocess
+          from datetime import datetime, timezone
+          import numpy as np
           import pandas as pd
-          from cosmic_645_v2 import load_draws, planetary_universe, adaptive_next_draw_forecast, adaptive_next_draw_backtest, evaluate
-          df = load_draws("https://raw.githubusercontent.com/vietvudanh/vietlott-data/main/data/power645.jsonl")
+          from cosmic_645_v2 import load_draws, planetary_universe, adaptive_next_draw_forecast, adaptive_next_draw_backtest
+
+          DATA_URL = "https://raw.githubusercontent.com/vietvudanh/vietlott-data/main/data/power645.jsonl"
+          LEDGER = "data/cosmic_forecast_ledger.jsonl"
+          os.makedirs("data", exist_ok=True)
+          df = load_draws(DATA_URL).reset_index(drop=True)
+          if len(df) < 100:
+              raise RuntimeError(f"Insufficient draw history: {len(df)}")
           history = df["numbers"].tolist()
           universe = planetary_universe(history, 80)
-          forecast, weights, meta = adaptive_next_draw_forecast(df, half_life=80, train_window=200, ridge_alpha=30.0)
-          backtest, _, audit = adaptive_next_draw_backtest(df, test_draws=50, half_life=80, train_window=200, ridge_alpha=30.0)
+          forecast, weights, meta = adaptive_next_draw_forecast(
+              df, half_life=80, train_window=200, ridge_alpha=30.0
+          )
+          backtest, _, audit = adaptive_next_draw_backtest(
+              df, test_draws=50, half_life=80, train_window=200, ridge_alpha=30.0
+          )
+
+          events = []
+          if os.path.exists(LEDGER):
+              with open(LEDGER, encoding="utf-8") as stream:
+                  for line in stream:
+                      try:
+                          event = json.loads(line)
+                          if isinstance(event, dict) and event.get("record_id"):
+                              events.append(event)
+                      except json.JSONDecodeError:
+                          continue
+
+          draw_ids = [str(x) for x in df["id"].tolist()]
+          draw_index = {draw_id: i for i, draw_id in enumerate(draw_ids)}
+          evaluated_ids = {
+              e.get("forecast_record_id") for e in events
+              if e.get("record_type") == "evaluation"
+          }
+          # Append outcome events only. Existing forecast records are never edited.
+          for event in list(events):
+              if event.get("record_type") != "forecast":
+                  continue
+              forecast_id = event.get("forecast_record_id", event.get("record_id"))
+              source_id = str(event.get("source_draw_id"))
+              if forecast_id in evaluated_ids or source_id not in draw_index:
+                  continue
+              idx = draw_index[source_id]
+              if idx + 1 >= len(df):
+                  continue
+              actual_row = df.iloc[idx + 1]
+              actual = sorted(int(n) for n in actual_row["numbers"])
+              predicted = set(int(n) for n in event.get("predicted_top6", []))
+              actual_set = set(actual)
+              events.append({
+                  "record_type": "evaluation",
+                  "record_id": f"evaluation|{forecast_id}",
+                  "forecast_record_id": forecast_id,
+                  "source_draw_id": source_id,
+                  "target_draw_id": str(actual_row["id"]),
+                  "target_date": str(actual_row["date"]),
+                  "actual_numbers": actual,
+                  "predicted_top6": sorted(predicted),
+                  "hits_top6": len(predicted & actual_set),
+                  "matched_numbers": sorted(predicted & actual_set),
+                  "evaluated_at_utc": datetime.now(timezone.utc).isoformat()
+              })
+              evaluated_ids.add(forecast_id)
+
+          source_id = str(df.iloc[-1]["id"])
+          source_date = str(df.iloc[-1]["date"])
+          record_id = f"adaptive|{source_id}|hl=80|tw=200|alpha=30"
+          forecast_ids = {
+              e.get("forecast_record_id", e.get("record_id")) for e in events
+              if e.get("record_type") == "forecast"
+          }
+          if record_id not in forecast_ids:
+              ranking_columns = [
+                  "adaptive_rank", "number", "adaptive_score", "ptp_rank_all45",
+                  "ptp_score_all45", "planetary_status", "rebirth_status",
+                  "forecast_group", "draws_since_seen", "mass_score",
+                  "gravity_centrality"
+              ]
+              ranking = []
+              for _, row in forecast.sort_values("adaptive_rank").iterrows():
+                  item = {}
+                  for col in ranking_columns:
+                      if col not in row.index:
+                          continue
+                      value = row[col]
+                      if pd.isna(value):
+                          value = None
+                      elif isinstance(value, (np.integer,)):
+                          value = int(value)
+                      elif isinstance(value, (np.floating,)):
+                          value = float(value)
+                      item[col] = value
+                  ranking.append(item)
+              top6 = [
+                  int(x) for x in forecast.sort_values("adaptive_rank").head(6)["number"].tolist()
+              ]
+              events.append({
+                  "record_type": "forecast",
+                  "record_id": record_id,
+                  "forecast_record_id": record_id,
+                  "model_version": "adaptive-ridge-v1",
+                  "created_at_utc": datetime.now(timezone.utc).isoformat(),
+                  "source_draw_id": source_id,
+                  "source_date": source_date,
+                  "next_draw_number": meta.get("next_draw_number"),
+                  "half_life": 80,
+                  "training_origins": int(meta.get("training_origins", 0)),
+                  "training_first_target": meta.get("first_training_target"),
+                  "training_last_target": meta.get("last_training_target"),
+                  "ridge_alpha": 30.0,
+                  "predicted_top6": top6,
+                  "ranked_universe": ranking,
+                  "weights": weights,
+                  "score_interpretation": "Ranking score, not calibrated probability."
+              })
+
+          with open(LEDGER, "w", encoding="utf-8") as stream:
+              for event in events:
+                  stream.write(json.dumps(event, ensure_ascii=False, default=str) + "\\n")
+
+          evaluations = [e for e in events if e.get("record_type") == "evaluation"]
+          forecasts = [e for e in events if e.get("record_type") == "forecast"]
           payload = {
               "draw_count": int(len(df)),
-              "latest_draw": {"date": str(df.iloc[-1]["date"]), "id": str(df.iloc[-1]["id"]), "numbers": [int(x) for x in df.iloc[-1]["numbers"]]},
-              "active_planets": [int(x) for x in universe[universe["rank"] <= 6].sort_values("rank")["number"]],
-              "forecast_top15": forecast.head(15)[["number", "adaptive_rank", "adaptive_score", "ptp_rank_all45", "planetary_status", "rebirth_status", "forecast_group"]].to_dict("records"),
+              "latest_draw": {
+                  "date": source_date, "id": source_id,
+                  "numbers": sorted(int(x) for x in df.iloc[-1]["numbers"])
+              },
+              "active_planets": [
+                  int(x) for x in universe[universe["rank"] <= 6].sort_values("rank")["number"]
+              ],
+              "forecast_top15": forecast.sort_values("adaptive_rank").head(15).to_dict("records"),
+              "forecast_top45": forecast.sort_values("adaptive_rank").to_dict("records"),
               "adaptive_weights": weights,
               "forecast_meta": meta,
               "backtest_summary": audit,
-              "backtest_last_rows": backtest.tail(10).to_dict("records")
+              "backtest_last_rows": backtest.tail(10).to_dict("records"),
+              "ledger_summary": {
+                  "forecast_records": len(forecasts),
+                  "evaluation_records": len(evaluations),
+                  "latest_forecast_record_id": record_id,
+                  "latest_evaluation": evaluations[-1] if evaluations else None
+              }
           }
-          with open("cosmic_run_result.json", "w", encoding="utf-8") as f:
-              json.dump(payload, f, ensure_ascii=False, indent=2, default=str)
-          print(json.dumps(payload, ensure_ascii=False, indent=2, default=str))
+          with open("cosmic_run_result.json", "w", encoding="utf-8") as stream:
+              json.dump(payload, stream, ensure_ascii=False, indent=2, default=str)
+          print(json.dumps(payload["ledger_summary"], ensure_ascii=False, indent=2))
+
+          # Persist the event ledger in the repository. This path is excluded from
+          # the workflow's push filters, so this commit cannot recursively trigger itself.
+          subprocess.run(["git", "config", "user.name", "github-actions[bot]"], check=True)
+          subprocess.run(["git", "config", "user.email", "41898282+github-actions[bot]@users.noreply.github.com"], check=True)
+          subprocess.run(["git", "add", LEDGER], check=True)
+          changed = subprocess.run(["git", "diff", "--cached", "--quiet"]).returncode != 0
+          if changed:
+              subprocess.run(["git", "commit", "-m", "Update immutable COSMIC forecast ledger"], check=True)
+              subprocess.run(["git", "push"], check=True)
+          else:
+              print("Forecast ledger unchanged; no commit required.")
           PY
       - name: Upload model results
         uses: actions/upload-artifact@v4
         with:
           name: cosmic-model-results
           path: cosmic_run_result.json
-          retention-days: 30
+          retention-days: 90
